@@ -156,6 +156,16 @@ function vh.marker_move(id, pos) end
 function vh.marker_remove(id) end
 ---@return boolean
 function vh.marker_name(id, label) end
+---@param sprite integer|string
+---@return boolean
+function vh.marker_sprite(id, sprite) end
+---@param colour? integer|"red"|"green"|"light_blue"|"yellow"|"gold"|"orange"|"purple"|"pink"|"white"|"grey"
+---@return boolean
+function vh.marker_colour(id, colour) end
+---@return boolean
+function vh.marker_scale(id, scale) end
+---@return {style: integer, sprite: integer, category: integer, scale: number}?
+function vh.marker_info(id) end
 ---@return boolean
 function vh.phone_app_add(id, icon) end
 ---@return boolean
@@ -334,6 +344,15 @@ function vh.text_label_clear(label) end
 ---What the game would show for a label now (yours or its own); nil when it has no such label.
 ---@return string?
 function vh.text_label_get(label) end
+---@param var string|integer
+---@return number?
+function vh.timecycle_var(var) end
+---@param var string|integer
+---@return boolean
+function vh.timecycle_var_set(var, value) end
+---@param var? string|integer
+---@return boolean
+function vh.timecycle_var_clear(var) end
 ---@return {node: integer, title: string, id: string, kind: string, chapter: integer, order: integer, self_start: boolean}[]
 
 function vh.missions() end

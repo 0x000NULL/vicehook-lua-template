@@ -592,6 +592,18 @@ local function api()
   function vh.marker_move(id, pos) checkVector(pos, "marker position") local m = fake.markers[id] if m then m.pos = copy(pos) end return m ~= nil end
   function vh.marker_remove(id) local m = fake.markers[id] fake.markers[id] = nil return m ~= nil end
   function vh.marker_name(id, label) local m = fake.markers[id] if m then m.name = label end return m ~= nil end
+  local COLOURS = {red = 0x4A03AC42, green = 0x0493C56C, light_blue = 0xBAA4FFB4, yellow = 0x020EAFA0, gold = 0x1AD05544,
+    orange = 0x5496DDC0, purple = 0x3B249995, pink = 0x550E9B04, white = 0x3E772F40, grey = 0x4BDC0561}
+  function vh.marker_sprite(id, s) local m = fake.markers[id] if m then m.sprite = type(s) == "string" and vh.joaat(s) or s end return m ~= nil end
+  function vh.marker_colour(id, c)
+    if type(c) == "string" then c = COLOURS[c] or fail('marker colour "' .. c .. '": red, green, light_blue, yellow, gold, orange, purple, pink, white, grey, a blip modifier hash, or nil') end
+    local m = fake.markers[id] if m then m.colour = c or 0 end return m ~= nil
+  end
+  function vh.marker_scale(id, s) local m = fake.markers[id] if m then m.scale = s end return m ~= nil end
+  function vh.marker_info(id)
+    local m = fake.markers[id]
+    return m and {style = m.style, sprite = m.sprite or 0, category = 0, scale = m.scale or 1} or nil
+  end
   function vh.phone_app_add(id, icon) fake.phone[id] = {icon = icon, shown = 0} return true end
   function vh.phone_app_remove(id) local p = fake.phone[id] fake.phone[id] = nil return p ~= nil end
   function vh.phone_app_shown(id) return fake.phone[id] and fake.phone[id].shown or nil end
@@ -837,6 +849,23 @@ local function api()
   end
   function vh.text_label_clear(l) fake.text_set[labelKey(l)] = nil end
   function vh.text_label_get(l) return fake.text_set[labelKey(l)] or fake.game_text[labelKey(l)] end
+  -- fake.game_timecycle[hash]: the game's own time-cycle values (a name not there isn't in the game); the mod's
+  -- held ones go in fake.timecycle_set
+  function vh.timecycle_var(v) v = labelKey(v) return fake.timecycle_set[v] or fake.game_timecycle[v] end
+  function vh.timecycle_var_set(v, value)
+    v = labelKey(v)
+    if type(value) ~= "number" then fail("vh.timecycle_var_set: a number") end
+    if fake.game_timecycle[v] == nil then return false end
+    fake.timecycle_set[v] = value
+    return true
+  end
+  function vh.timecycle_var_clear(v)
+    if v == nil then local any = next(fake.timecycle_set) ~= nil fake.timecycle_set = {} return any end
+    v = labelKey(v)
+    local mine = fake.timecycle_set[v] ~= nil
+    fake.timecycle_set[v] = nil
+    return mine
+  end
   function vh.missions() return fake.missions end
   function vh.draw.clip(x, y, w, h)
     if x == nil then drew({kind = "clip"}) return end
@@ -958,6 +987,7 @@ function fake.restart(noLoad)
   fake.unloadFns, fake.platform, fake.native_ids, fake.fonts, fake.pictures = {}, "windows", {}, {}, {}
   fake.screen, fake.missions, fake.anims, fake.playing = {1280, 720}, {}, {}, {}
   fake.game_text, fake.text_set = {}, {}
+  fake.game_timecycle, fake.timecycle_set = {}, {}
   fake.flow_answer = function(line) return false, "flow: no story flow in the stand-in game (" .. line .. ")" end
   fake.pages, fake.keys, fake.frameFns, fake.backs, fake.opened, fake.asked = {}, {}, {}, 0, nil, nil
   fake.player = entity({kind = "ped", model = 1})
@@ -969,7 +999,7 @@ end
 -- "Reload Lua mods": the mod starts again from its files; the world, the player and the game session stay.
 function fake.reload()
   for i = #fake.unloadFns, 1, -1 do fake.unloadFns[i]("reload") end
-  fake.text_set = {}
+  fake.text_set, fake.timecycle_set = {}, {}
   fake.unloadFns = {}
   fake.pages, fake.keys, fake.frameFns, fake.opened, fake.asked, fake.keyFns = {}, {}, {}, nil, nil, {}
   fake.timers, fake.waits, fake.eventSubs, fake.sounds = {}, {}, {}, {}
