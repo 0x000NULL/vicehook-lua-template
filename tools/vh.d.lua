@@ -353,6 +353,24 @@ function vh.timecycle_var_set(var, value) end
 ---@param var? string|integer
 ---@return boolean
 function vh.timecycle_var_clear(var) end
+---@param item string|integer
+---@return integer?
+function vh.item_count(ped, item) end
+---@param award string|integer
+---@return integer?
+function vh.item_award(award) end
+---@param shop string|integer
+---@return {item: integer, category: integer}[]?
+function vh.shop_items(shop) end
+---@return boolean
+function vh.shop_item_add(shop, item, category) end
+---@return boolean
+function vh.shop_item_remove(shop, item, category) end
+---@return boolean
+function vh.shop_clear() end
+---@param type? "clip_dictionary"|integer
+---@return {name: string, hash: integer, type: integer, key: integer, index: integer, replaced: boolean, added: boolean}[]?, integer?
+function vh.stream_files(type, from, count) end
 ---@return {node: integer, title: string, id: string, kind: string, chapter: integer, order: integer, self_start: boolean}[]
 
 function vh.missions() end

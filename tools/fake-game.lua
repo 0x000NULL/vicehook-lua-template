@@ -866,6 +866,80 @@ local function api()
     fake.timecycle_set[v] = nil
     return mine
   end
+  -- fake.items[item hash] = count: the player's inventory; fake.awards[award hash] = {item hashes}: what each award gives
+  local function itemKey(k) return math.type(k) == "integer" and k or vh.joaat(k) end
+  function vh.item_count(ped, item)
+    if ped ~= fake.player then return nil end
+    return fake.items[itemKey(item)] or 0
+  end
+  function vh.item_award(award)
+    award = itemKey(award)
+    local gives = fake.awards[award]
+    if not gives or fake.awarded[award] then return nil end
+    fake.awarded[award] = true
+    for _, k in ipairs(gives) do fake.items[k] = (fake.items[k] or 0) + 1 end
+    fake.next_award = (fake.next_award or 0x1000) + 1
+    return fake.next_award
+  end
+  -- fake.shops[shop hash] = {{item =, category =}, ...}: the shops' lists; a mod's own changes are undone on reload
+  local function shopFind(list, item, cat)
+    for i, p in ipairs(list) do if p.item == item and (cat == 0 or p.category == cat) then return i end end
+  end
+  function vh.shop_items(shop)
+    local list = fake.shops[itemKey(shop)]
+    if not list then return nil end
+    local out = {}
+    for i, p in ipairs(list) do out[i] = {item = p.item, category = p.category} end
+    return out
+  end
+  function vh.shop_item_add(shop, item, cat)
+    shop, item, cat = itemKey(shop), itemKey(item), itemKey(cat)
+    local list = fake.shops[shop]
+    if not list then return false end
+    if shopFind(list, item, cat) then return true end
+    list[#list + 1] = {item = item, category = cat}
+    fake.shop_changes[#fake.shop_changes + 1] = {shop = shop, item = item, category = cat, added = true}
+    return true
+  end
+  function vh.shop_item_remove(shop, item, cat)
+    shop, item, cat = itemKey(shop), itemKey(item), cat == nil and 0 or itemKey(cat)
+    local list = fake.shops[shop]
+    if not list or not shopFind(list, item, cat) then return false end
+    for i = #list, 1, -1 do
+      local p = list[i]
+      if p.item == item and (cat == 0 or p.category == cat) then
+        table.remove(list, i)
+        fake.shop_changes[#fake.shop_changes + 1] = {shop = shop, item = item, category = p.category, added = false}
+      end
+    end
+    return true
+  end
+  function vh.shop_clear()
+    local any = #fake.shop_changes > 0
+    for i = #fake.shop_changes, 1, -1 do
+      local c = fake.shop_changes[i]
+      local list = fake.shops[c.shop]
+      local at = list and shopFind(list, c.item, c.category)
+      if c.added and at then table.remove(list, at)
+      elseif not c.added and list and not at then list[#list + 1] = {item = c.item, category = c.category} end
+    end
+    fake.shop_changes = {}
+    return any
+  end
+  -- fake.stream = {{name =, hash =, type =, key =, index =, replaced =, added =}, ...}: the loader's loose files
+  -- (false: no loader with the list)
+  function vh.stream_files(t, from, count)
+    if t == "clip_dictionary" then t = 67 elseif t ~= nil and math.type(t) ~= "integer" then
+      fail('stream file type "' .. tostring(t) .. '": "clip_dictionary", a number, or nil for every type') end
+    from, count = from or 1, count or 256
+    if from < 1 or count < 1 or count > 256 then fail("vh.stream_files: from 1 up, count 1 to 256") end
+    if not fake.stream then return nil end
+    local all = {}
+    for _, f in ipairs(fake.stream) do if not t or t == 0 or f.type == t then all[#all + 1] = f end end
+    local out = {}
+    for i = from, math.min(#all, from + count - 1) do out[#out + 1] = all[i] end
+    return out, #all
+  end
   function vh.missions() return fake.missions end
   function vh.draw.clip(x, y, w, h)
     if x == nil then drew({kind = "clip"}) return end
@@ -988,6 +1062,9 @@ function fake.restart(noLoad)
   fake.screen, fake.missions, fake.anims, fake.playing = {1280, 720}, {}, {}, {}
   fake.game_text, fake.text_set = {}, {}
   fake.game_timecycle, fake.timecycle_set = {}, {}
+  fake.items, fake.awards, fake.awarded = {}, {}, {}
+  fake.shops, fake.shop_changes = {}, {}
+  fake.stream = {}
   fake.flow_answer = function(line) return false, "flow: no story flow in the stand-in game (" .. line .. ")" end
   fake.pages, fake.keys, fake.frameFns, fake.backs, fake.opened, fake.asked = {}, {}, {}, 0, nil, nil
   fake.player = entity({kind = "ped", model = 1})
@@ -999,6 +1076,7 @@ end
 -- "Reload Lua mods": the mod starts again from its files; the world, the player and the game session stay.
 function fake.reload()
   for i = #fake.unloadFns, 1, -1 do fake.unloadFns[i]("reload") end
+  if fake.mod_vh then fake.mod_vh.shop_clear() end  -- the mod's shop changes go back, as in the game
   fake.text_set, fake.timecycle_set = {}, {}
   fake.unloadFns = {}
   fake.pages, fake.keys, fake.frameFns, fake.opened, fake.asked, fake.keyFns = {}, {}, {}, nil, nil, {}
