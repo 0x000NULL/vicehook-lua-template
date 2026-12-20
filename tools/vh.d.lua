@@ -45,6 +45,8 @@ vh.audio = {}
 vh.hud = {}
 vh.anim = {}
 vh.phone = {}
+vh.pause = {}
+vh.alert = {}
 
 ---@param name vh.NativeName|integer
 ---@return any
@@ -146,10 +148,59 @@ function vh.phone.wallpaper_set(dictionary, texture) end
 ---Gives the phone's own wallpaper back. false when this mod doesn't hold the swap (another mod swapped it since, or it never did).
 ---@return boolean
 function vh.phone.wallpaper_restore() end
+---A snapshot of the phone: open (the phone's screen was drawn in the last moments), focused_app (the tile that last had focus on the home screen, nil
+---for none), focused_slot (its place in vh.phone.home_apps, counting from 1, nil when it is not one of the game's tiles), focused_kind ("stock_app" for
+---one of the game's tiles, "mod_app" for a tile a mod added with vh.phone_app_add, "none") and generation (a number that changes when the home grid
+---is rebuilt, as the phone is opened again, or a tile's badge comes or goes). Before the phone has been opened: open false, nothing focused. The first
+---call starts the looking, as home_apps. nil and a reason without it in this ViceHook.
+---@return {open: boolean, focused_app: integer?, focused_slot: integer?, focused_kind: string, generation: integer}?, string?
+function vh.phone.state() end
 ---The app id of the tile that last had focus on the phone's home screen (it stays on it while the phone is in an app), nil when none has been seen. The first call starts the looking, and from then
 ---on the event "phone_select" (vh.on) carries {focused = id, item = n, home = bool} each time the player chooses an item of the phone.
 ---@return integer?, string?
 function vh.phone.selected_app() end
+---A row of the mod's own in the game's pause menu, below Settings. Picking it opens the game's alert page with LABEL (1 to 127 bytes) as its heading and TEXT (nil for none,
+---up to 511 bytes) as its body, and calls FN(id) on the host's next tick, after the pause menu closes. FN may be nil. At most 2 rows per mod. Add it when the mod loads: a row
+---shows the next time the game reads the pause menu's layout. Its id, or nil and a reason. The mod's rows go when it unloads or reloads.
+---@param label string
+---@param text string?
+---@param fn fun(id: integer)?
+---@return integer?, string?
+function vh.pause.row_add(label, text, fn) end
+---Takes one of the mod's pause rows out: true when it did, false for an id that is not one of this mod's.
+---@param id integer
+---@return boolean
+function vh.pause.row_remove(id) end
+---Where one of the mod's rows is: ready, in_list, focused, opened (how often it was picked) and page_open. nil and a reason for another id, or without the export.
+---@param id integer
+---@return {ready: boolean, in_list: boolean, focused: boolean, opened: integer, page_open: boolean}?, string?
+function vh.pause.row_state(id) end
+---The game's alert page with text of the mod's own: HEADING (1 to 127 bytes), BODY (1 to 4095 bytes, line breaks allowed) and BUTTONS, 1 to 4 strings of 1 to 63 bytes, with no line break
+---(nil: one Back button). Its id, or nil and a reason. A mod can have 4 pages open or unread at once, and 8 are open from every plugin. A press closes the page; see vh.alert.poll. The mod's pages go when it unloads or reloads.
+---@param heading string
+---@param body string
+---@param buttons string[]?
+---@return integer?, string?
+function vh.alert.open(heading, body, buttons) end
+---Changes a page. A nil HEADING or BUTTONS keeps what the page has. Shows the page again if a press closed it. true, or nil and a reason (another mod's id, an empty text).
+---@param id integer
+---@param heading string?
+---@param body string
+---@param buttons string[]?
+---@return boolean?, string?
+function vh.alert.update(id, heading, body, buttons) end
+---The slot of the last press, 1 to 4 in the order of the buttons, 0 for none. Reading it clears it. It shows on the mod's next call: nothing runs when the player presses. nil and "no such page" for an id that is closed or not this mod's.
+---@param id integer
+---@return integer?, string?
+function vh.alert.poll(id) end
+---Where a page is: open (the game still shows it) and pressed (a press waits for vh.alert.poll). nil and "no such page" for any other id, and for a page that another open took over: it reads as gone.
+---@param id integer
+---@return {open: boolean, pressed: boolean}?, string?
+function vh.alert.state(id) end
+---Takes a page away: true when it did, false and a reason for an id that is not one of this mod's pages or already closed.
+---@param id integer
+---@return boolean, string?
+function vh.alert.close(id) end
 ---@return boolean
 function vh.key_down(key) end
 ---@return boolean
@@ -241,6 +292,46 @@ function vh.hold_saves(ms) end
 function vh.autosave_running() end
 ---@return boolean
 function vh.give_weapon(ped, weapon) end
+---What a ped wears, piece by piece: a list of {item = hash, category = hash}. nil and a reason when ViceHook can't tell for this ped or
+---build, or doesn't have it (newer than 0.27.1).
+---@param ped integer
+---@return table[]? pieces
+---@return string? why
+function vh.ped_worn(ped) end
+---What a ped wears with each piece's asset key: a list of {item = hash, category = hash, key = string}, in the order of `vh.ped_worn`. The
+---key is the 12 bytes the game's own key builder makes for the piece on this ped's body from its item and pack (the high nibble of its byte 8, counting from 0, is the gender). It is absent for a piece the builder has no version of for that body. It is the key
+---the game's asset requests and its equip command for one piece take; the equip command also wants the piece's asset requested first. nil and a reason as for `vh.ped_worn` (newer than 0.28.1).
+---@param ped integer
+---@return table[]? pieces
+---@return string? why
+function vh.ped_worn_keys(ped) end
+---Takes one piece off a ped by its item (a hash or a name). true when it is gone, false when the ped doesn't wear it or the game kept it.
+---@param ped integer
+---@param item integer|string
+---@return boolean? gone
+---@return string? why
+function vh.ped_worn_remove(ped, item) end
+---Takes every piece of 1 to 64 categories (hashes or names) off a ped. true when they are gone, false when the ped wears none of them
+---or the game kept them.
+---@param ped integer
+---@param categories (integer|string)[]
+---@return boolean? gone
+---@return string? why
+function vh.ped_worn_remove_categories(ped, categories) end
+---A ped's body controls: a list of {id = hash, value = number}, the id being the joaat of the control's name. nil and a reason when
+---ViceHook can't tell for this ped or build, or doesn't have it (newer than 0.28.0).
+---@param ped integer
+---@return table[]? controls
+---@return string? why
+function vh.ped_body(ped) end
+---Sets one body control of a ped by its id (a hash or a name), through the game's own setter. true when the control reads back as set,
+---false when the ped has no such control or the game kept another value. The value is a number from -10 to 10.
+---@param ped integer
+---@param id integer|string
+---@param value number
+---@return boolean? ok
+---@return string? why
+function vh.ped_body_set(ped, id, value) end
 ---@return string?
 function vh.mem_read(address, size) end
 ---@return integer
@@ -448,12 +539,12 @@ function vh.entities_owned(owner) end
 function vh.input_release(id) end
 ---@return string
 function vh.input_claims() end
----@param entity integer
+---@param entity integer? nil for a field of the world, such as "weather.snow_level"
 ---@param name string
 ---@return number? value
 ---@return string? why
 function vh.game_field(entity, name) end
----@param entity integer
+---@param entity integer? nil for a field of the world
 ---@param name string
 ---@param value number
 ---@return boolean
@@ -471,6 +562,29 @@ function vh.bone_rotation(ped, bone, x, y, z) end
 ---@param bone? string|integer
 ---@return boolean
 function vh.bone_rotation_clear(ped, bone) end
+---Moves and scales a bone on top of its animation, every frame, until cleared: `(tx, ty, tz)` metres are added to its place in its parent's
+---frame and its scale is multiplied by `(sx, sy, sz)`; the bones under it follow. An offset is at most 1 m each way and a scale 0.1 to 4:
+---false for more, for a bone the ped hasn't, or for 64 bones changed already. A bone is its tag or its name ("SKEL_HEAD"). A bone's turn
+---(`vh.bone_rotation`) and its transform are separate. nil and a reason without that in this ViceHook (newer than 0.28.0).
+---@param bone string|integer
+---@return boolean?, string?
+function vh.bone_transform(ped, bone, tx, ty, tz, sx, sy, sz) end
+---Gives back the transform of one of this mod's bones, or with no bone all of its own on that ped (its turns stay).
+---@param bone? string|integer
+---@return boolean
+function vh.bone_transform_clear(ped, bone) end
+---The on-foot camera's view: 0 third person, 2 first person. nil and a reason when the game's camera isn't caught yet (the first call starts
+---catching it: ask again in a few frames), when this game build isn't known or another mod has changed the game's camera call, or without
+---that in this ViceHook (newer than 0.28.1).
+---@return integer? view
+---@return string? why
+function vh.camera_view_mode() end
+---Asks for the on-foot view every frame until given back: 0 third person, 2 first person, -1 gives it back (the view goes to third person first).
+---The mod's request is given back when it closes or reloads. false when ViceHook refuses (see `vh.camera_view_mode`'s reasons).
+---@param mode integer
+---@return boolean? ok
+---@return string? why
+function vh.camera_view_mode_set(mode) end
 ---The 8 characters on a car's license plate, like "AH3  76Y" (the two blanks in the middle sit under the plate's logo and are kept).
 ---nil and "no plate yet" for a car made a moment ago, or "needs a newer ViceHook" without it in this ViceHook.
 ---@return string?, string?

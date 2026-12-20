@@ -420,6 +420,116 @@ local function api()
     return out
   end
   function vh.phone.selected_app() return fake.phone_focus end
+  -- vh.phone.state: from fake.phone_open, fake.phone_focus, fake.phone_home, fake.phone_mod_apps = {[id] = true} and fake.phone_generation
+  function vh.phone.state()
+    local slot, kind = nil, "none"
+    local focus = fake.phone_focus
+    for i, id in ipairs(fake.phone_home or {}) do if id == focus then slot = i end end
+    if focus and slot then kind = "stock_app" elseif focus and (fake.phone_mod_apps or {})[focus] then kind = "mod_app" end
+    return {open = fake.phone_open == true, focused_app = kind ~= "none" and focus or nil, focused_slot = slot, focused_kind = kind,
+      generation = fake.phone_generation or 0}
+  end
+  -- vh.pause: a mod's rows in the pause menu are kept in fake.pause_rows = {[id] = {label, text, fn, opened}}; fake.pause_pick(id) is the player
+  -- choosing one (the host calls its function on its next tick, so here it calls it at once)
+  vh.pause = {}
+  local pause_next = 1
+  function vh.pause.row_add(label, text, fn)
+    fake.pause_rows = fake.pause_rows or {}
+    if type(label) ~= "string" or #label < 1 or #label > 127 then return nil, "the label is 1 to 127 bytes" end
+    if text and #text > 511 then return nil, "the text is at most 511 bytes" end
+    local n = 0
+    for _ in pairs(fake.pause_rows) do n = n + 1 end
+    if n >= 2 then return nil, "a mod has at most 2 pause rows" end
+    local id = pause_next
+    pause_next = pause_next + 1
+    fake.pause_rows[id] = {label = label, text = text, fn = fn, opened = 0}
+    return id
+  end
+  function vh.pause.row_remove(id)
+    local rows = fake.pause_rows or {}
+    if not rows[id] then return false end
+    rows[id] = nil
+    return true
+  end
+  function vh.pause.row_state(id)
+    local r = (fake.pause_rows or {})[id]
+    if not r then return nil, "no such row" end
+    return {ready = true, in_list = true, focused = false, opened = r.opened, page_open = false}
+  end
+  function fake.pause_pick(id)
+    local r = (fake.pause_rows or {})[id]
+    if not r then return end
+    r.opened = r.opened + 1
+    if r.fn then r.fn(id) end
+  end
+  -- vh.alert: the game's alert pages are kept in fake.alerts = {[id] = {heading, body, buttons, open, pressed}}; fake.alert_press(id, slot) is the
+  -- player pressing a button (it closes the page and leaves the slot for vh.alert.poll). The limits are the game's: 1 to 4 buttons, a text up to
+  -- 4095 bytes, 4 pages open or unread per mod and 8 in all (a full table gives the oldest page that a press closed and poll read to the next open).
+  vh.alert = {}
+  local alert_next = 1
+  local function alert_check(heading, body, buttons, keep)
+    if heading == nil and keep then
+    elseif type(heading) ~= "string" or #heading < 1 or #heading > 127 then return "the heading is 1 to 127 bytes" end
+    if type(body) ~= "string" or #body < 1 or #body > 4095 then return "the text is 1 to 4095 bytes" end
+    if buttons ~= nil then
+      if type(buttons) ~= "table" or #buttons < 1 or #buttons > 4 then return "a page has 1 to 4 buttons" end
+      for _, b in ipairs(buttons) do
+        if type(b) ~= "string" then return "every button is a string" end
+        if #b < 1 or #b > 63 or b:find("\n", 1, true) then return "a button label is 1 to 63 bytes, with no line break" end
+      end
+    end
+  end
+  function vh.alert.open(heading, body, buttons)
+    fake.alerts = fake.alerts or {}
+    local why = alert_check(heading, body, buttons, false)
+    if why then return nil, why end
+    local n, live, oldest = 0, 0, nil
+    for id, a in pairs(fake.alerts) do
+      n = n + 1
+      if a.open or a.pressed then live = live + 1 end
+      if not a.open and not a.pressed and (not oldest or id < oldest) then oldest = id end
+    end
+    if live >= 4 then return nil, "a mod has at most 4 pages open or unread (8 at a time from every plugin): close one first" end
+    if n >= 8 then
+      if not oldest then return nil, "the game took no page: 8 are open already from every plugin, or a text has a control character other than a line break (ViceHook.log says which)" end
+      fake.alerts[oldest] = nil
+    end
+    local id = alert_next
+    alert_next = alert_next + 1
+    fake.alerts[id] = {heading = heading, body = body, buttons = buttons or {"Back"}, open = true}
+    return id
+  end
+  function vh.alert.update(id, heading, body, buttons)
+    local a = (fake.alerts or {})[id]
+    if not a then return nil, "no such page" end
+    local why = alert_check(heading, body, buttons, true)
+    if why then return nil, why end
+    a.heading, a.body, a.buttons, a.open = heading or a.heading, body, buttons or a.buttons, true
+    return true
+  end
+  function vh.alert.poll(id)
+    local a = (fake.alerts or {})[id]
+    if not a then return nil, "no such page" end
+    local s = a.pressed or 0
+    a.pressed = nil
+    return s
+  end
+  function vh.alert.state(id)
+    local a = (fake.alerts or {})[id]
+    if not a then return nil, "no such page" end
+    return {open = a.open, pressed = a.pressed ~= nil}
+  end
+  function vh.alert.close(id)
+    local a = (fake.alerts or {})[id]
+    if not a then return false, "no such page" end
+    fake.alerts[id] = nil
+    return true
+  end
+  function fake.alert_press(id, slot)
+    local a = (fake.alerts or {})[id]
+    if not a or not a.open or slot < 1 or slot > #a.buttons then return end
+    a.open, a.pressed = false, slot
+  end
   -- fake.phone_badges = {[id] = true} marks the tiles that carry the red dot; fake.phone_wallpaper is the {dictionary, texture} that holds it
   function vh.phone.home_status()
     local out = {}
@@ -877,6 +987,57 @@ local function api()
     fake.weapons[#fake.weapons + 1] = {ped = ped, key = type(key) == "string" and vh.joaat(key) or key}
     return ped ~= nil
   end
+  -- fake.worn[ped] = {{item = hash, category = hash}, ...}: what the stand-in ped wears (none: a ped with no look)
+  fake.worn = fake.worn or {}
+  function vh.ped_worn(ped)
+    local list = fake.worn[ped]
+    if not list then return nil, "can't tell: not a ped, a ped with no look, or a game build ViceHook doesn't know" end
+    local out = {}
+    for i, p in ipairs(list) do out[i] = {item = p.item, category = p.category} end
+    return out
+  end
+  -- fake.worn_keys[ped] = {[item] = 12-byte string}: the keys of the stand-in ped's pieces (a piece with none has no key)
+  fake.worn_keys = fake.worn_keys or {}
+  function vh.ped_worn_keys(ped)
+    local list, out = vh.ped_worn(ped), {}
+    if not list then return nil, "can't tell: not a ped, a ped with no look, or a game build ViceHook doesn't know" end
+    for i, p in ipairs(list) do out[i] = {item = p.item, category = p.category, key = (fake.worn_keys[ped] or {})[p.item]} end
+    return out
+  end
+  function vh.ped_worn_remove(ped, item)
+    item = type(item) == "string" and vh.joaat(item) or item
+    for i, p in ipairs(fake.worn[ped] or {}) do
+      if p.item == item then table.remove(fake.worn[ped], i) return true end
+    end
+    return false
+  end
+  function vh.ped_worn_remove_categories(ped, categories)
+    if type(categories) ~= "table" or #categories < 1 or #categories > 64 then fail("vh.ped_worn_remove_categories: 1 to 64 categories") end
+    local want, gone = {}, false
+    for _, c in ipairs(categories) do want[type(c) == "string" and vh.joaat(c) or c] = true end
+    local list = fake.worn[ped] or {}
+    for i = #list, 1, -1 do
+      if want[list[i].category] then table.remove(list, i) gone = true end
+    end
+    return gone
+  end
+  -- fake.body[ped] = {{id = hash, value = number}, ...}: the stand-in ped's body controls (none: a ped with no body controls)
+  fake.body = fake.body or {}
+  function vh.ped_body(ped)
+    local list = fake.body[ped]
+    if not list then return nil, "can't tell: not a ped, a ped with no body controls, or a game build ViceHook doesn't know" end
+    local out = {}
+    for i, c in ipairs(list) do out[i] = {id = c.id, value = c.value} end
+    return out
+  end
+  function vh.ped_body_set(ped, id, value)
+    if type(value) ~= "number" or value ~= value or value < -10 or value > 10 then fail("vh.ped_body_set: a number from -10 to 10") end
+    id = type(id) == "string" and vh.joaat(id) or id
+    for _, c in ipairs(fake.body[ped] or {}) do
+      if c.id == id then c.value = value return true end
+    end
+    return false
+  end
   function vh.mem_read(at, n)
     if math.type(n) ~= "integer" or n < 1 or n > 4096 then fail("vh.mem_read reads 1 to 4096 bytes") end
     local b = fake.memory[at]
@@ -1079,6 +1240,40 @@ local function api()
     local mine = fake.bone_set[ped]
     if not mine then return false end
     if tag == nil then fake.bone_set[ped] = nil return next(mine) ~= nil end
+    local had = mine[tag] ~= nil
+    mine[tag] = nil
+    return had
+  end
+  -- The mod's transforms go in fake.bone_xform[ped][tag] = {tx, ty, tz, sx, sy, sz}
+  fake.bone_xform = fake.bone_xform or {}
+  function vh.bone_transform(ped, bone, tx, ty, tz, sx, sy, sz)
+    local tag = boneTag(bone)
+    local v = {tx, ty, tz, sx, sy, sz}
+    for i = 1, 6 do if type(v[i]) ~= "number" then fail("vh.bone_transform: an offset and a scale for x, y and z") end end
+    if not isEntity(ped) or ped.kind ~= "ped" or (fake.bones and not fake.bones[tag]) then return false end
+    for i = 1, 3 do if math.abs(v[i]) > 1 or v[i + 3] < 0.1 or v[i + 3] > 4 then return false end end
+    fake.bone_xform[ped] = fake.bone_xform[ped] or {}
+    fake.bone_xform[ped][tag] = v
+    return true
+  end
+  -- fake.camera_view = {mode = 0, refuse = nil}: the stand-in's on-foot view (refuse = "reason": another mod has changed the call)
+  fake.camera_view = fake.camera_view or {mode = 0}
+  function vh.camera_view_mode()
+    if fake.camera_view.refuse then return nil, "refused: " .. fake.camera_view.refuse end
+    return fake.camera_view.mode
+  end
+  function vh.camera_view_mode_set(mode)
+    if mode ~= -1 and mode ~= 0 and mode ~= 2 then fail("vh.camera_view_mode_set: 0, 2 or -1") end
+    if fake.camera_view.refuse then return false end
+    fake.camera_view.asked = mode ~= -1 and mode or nil
+    fake.camera_view.mode = mode == -1 and 0 or mode
+    return true
+  end
+  function vh.bone_transform_clear(ped, bone)
+    local tag = bone ~= nil and boneTag(bone) or nil
+    local mine = fake.bone_xform[ped]
+    if not mine then return false end
+    if tag == nil then fake.bone_xform[ped] = nil return next(mine) ~= nil end
     local had = mine[tag] ~= nil
     mine[tag] = nil
     return had
@@ -1546,7 +1741,8 @@ function fake.restart(noLoad)
   fake.plate_ms, fake.plate = 1000, "FAKE  01"
   fake.thumbs, fake.next_thumb = {}, nil
   fake.phone_open, fake.phone_layer, fake.phone_home, fake.phone_focus = nil, nil, nil, nil
-  fake.phone_badges, fake.phone_wallpaper = nil, nil
+  fake.phone_badges, fake.phone_wallpaper, fake.phone_mod_apps, fake.phone_generation = nil, nil, nil, nil
+  fake.pause_rows = nil
   fake.dictionaries, fake.map_swaps, fake.ui_swaps = {}, {}, {}
   fake.items, fake.awards, fake.awarded = {}, {}, {}
   fake.key_claims, fake.next_claim = {}, 1
