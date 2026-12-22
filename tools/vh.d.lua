@@ -47,6 +47,7 @@ vh.anim = {}
 vh.phone = {}
 vh.pause = {}
 vh.alert = {}
+vh.anim_scene = {}
 
 ---@param name vh.NativeName|integer
 ---@return any
@@ -108,7 +109,7 @@ function vh.text_width(text, size) end
 function vh.texture(name) end
 ---A small square picture of a vehicle or a weapon, from the game's own files (kind "vehicle" or "weapon", key as catalogGet
 ---gives it, size 16 to 1024, 256 by default): a texture id for vh.draw.image, or nil and "pending" while it is made (the first
----call starts it, ask again on a later frame), or nil and the reason, or "needs a newer ViceHook". Needs a vicerpf newer than 0.7.0.
+---call starts it, ask again on a later frame), or nil and the reason, or "needs a newer ViceHook". Needs vicerpf 0.8.0 or newer.
 ---@param kind "vehicle"|"weapon"
 ---@param key string
 ---@param size? integer
@@ -139,6 +140,39 @@ function vh.phone.home_apps() end
 ---looking, as home_apps. nil and a reason without it in this ViceHook.
 ---@return {id: integer, badge: boolean}[]?, string?
 function vh.phone.home_status() end
+---Since 0.29.2. The player's text message threads from the game's own store (what the phone's Messages app shows), each
+---{thread = hash, messages = n, newest = key, unread = n}. A message's key is its text label; unread is nil when the read state
+---can't be read. {} when none can be read (a game build whose store ViceHook
+---doesn't know, or before the story has loaded it). Newest first, the app's order. nil and a reason without it in this ViceHook.
+---@return {thread: integer, messages: integer, newest: integer, unread: integer?}[]?, string?
+function vh.phone.threads() end
+---Since 0.29.2. A thread's message keys, oldest first (each a text label). nil and "no such thread", or a reason without it in this ViceHook.
+---@param thread integer
+---@return integer[]?, string?
+function vh.phone.messages(thread) end
+---Since 0.29.2. A message's state: read, its reply ("waiting" for an answer, "replied", "none") and the choice picked (1 to 3, nil for none), with
+---flags, the word the game keeps. nil and "no such message", or a reason without it in this ViceHook.
+---@param key integer
+---@return {read: boolean, reply: "none"|"waiting"|"replied", choice: integer?, flags: integer}?, string?
+function vh.phone.message_state(key) end
+---Since 0.29.2. The phone's contacts, each {contact = joaat of its name, sims = the SIMs it is on (the first 4), sim_count = how many}.
+---{} when none can be read, as threads. nil and a reason without it in this ViceHook.
+---@return {contact: integer, sims: integer[], sim_count: integer}[]?, string?
+function vh.phone.contacts() end
+---Since 0.29.2. The phone's SIMs, one per character's phone, each {sim = id, lead = joaat of the character, such as joaat("player_jason") (nil when not
+---known), newest = the newest thread on it}. {} when none can be read. nil and a reason without it in this ViceHook.
+---@return {sim: integer, lead: integer?, newest: integer}[]?, string?
+function vh.phone.sims() end
+---Since 0.29.2. The threads on a SIM's phone, newest first, the order its Messages app lists them in. nil and "no such SIM", or a reason
+---without it in this ViceHook.
+---@param sim integer
+---@return integer[]?, string?
+function vh.phone.sim_threads(sim) end
+---Since 0.30.0. The home screen's reminders card as the phone last showed it, each {source = a thread's, account's or news item's id,
+---title = text, action = text (nil for none), kind = "text"|"social"|"news" (nil when not known), title_key, action_key}. {} until
+---the phone has been opened; after it closes, the copy from the last time it was open. nil and a reason without it in this ViceHook.
+---@return {source: integer, title: string?, action: string?, kind: "text"|"social"|"news"|nil, title_key: integer, action_key: integer?}[]?, string?
+function vh.phone.reminders() end
 ---Answers the phone's wallpaper with a picture of the mod's: a texture of a dictionary the game or the mod streams, as vh.ui_picture_swap.
 ---One mod holds it at a time, and a mod's close, reload or turn-off gives it back. true, false when the picture can't be found, or nil and a reason.
 ---@param dictionary string
@@ -175,6 +209,11 @@ function vh.pause.row_remove(id) end
 ---@param id integer
 ---@return {ready: boolean, in_list: boolean, focused: boolean, opened: integer, page_open: boolean}?, string?
 function vh.pause.row_state(id) end
+---A pick of the mod's row goes on to the game (it opens Settings, the row is a copy of it) when ON is true, and opens the row's page when false (the start). The row's fn runs on the host's tick, after the pick, so this holds from the next pick on. true, or nil and a reason for another id or without the export.
+---@param id integer
+---@param on boolean
+---@return boolean?, string?
+function vh.pause.row_pass(id, on) end
 ---The game's alert page with text of the mod's own: HEADING (1 to 127 bytes), BODY (1 to 4095 bytes, line breaks allowed) and BUTTONS, 1 to 4 strings of 1 to 63 bytes, with no line break
 ---(nil: one Back button). Its id, or nil and a reason. A mod can have 4 pages open or unread at once, and 8 are open from every plugin. A press closes the page; see vh.alert.poll. The mod's pages go when it unloads or reloads.
 ---@param heading string
@@ -292,19 +331,45 @@ function vh.hold_saves(ms) end
 function vh.autosave_running() end
 ---@return boolean
 function vh.give_weapon(ped, weapon) end
+---Puts an item of the mod's own in the player's weapon wheel, by name or hash (a weapon copy the mod's catalogue adds). From then on ViceHook gives it again whenever
+---the game takes it away, as it does at the session start, until `vh.wheel_item_remove` or the mod's reload. true when the wheel has it. nil and a reason in a
+---ViceHook without it (since 0.29.2).
+---@param item integer|string
+---@return boolean? ok
+---@return string? why
+function vh.wheel_item_add(item) end
+---Takes an item `vh.wheel_item_add` put in the weapon wheel out again. An item the player had before stays. false when it wasn't added. nil and a reason in a ViceHook
+---without it (since 0.29.2).
+---@param item integer|string
+---@return boolean? ok
+---@return string? why
+function vh.wheel_item_remove(item) end
+---Whether the player's weapon wheel has the item now. nil and a reason in a ViceHook without it (since 0.29.2).
+---@param item integer|string
+---@return boolean? has
+---@return string? why
+function vh.wheel_item_has(item) end
 ---What a ped wears, piece by piece: a list of {item = hash, category = hash}. nil and a reason when ViceHook can't tell for this ped or
----build, or doesn't have it (newer than 0.27.1).
+---build, or doesn't have it (since 0.28.1).
 ---@param ped integer
 ---@return table[]? pieces
 ---@return string? why
 function vh.ped_worn(ped) end
 ---What a ped wears with each piece's asset key: a list of {item = hash, category = hash, key = string}, in the order of `vh.ped_worn`. The
 ---key is the 12 bytes the game's own key builder makes for the piece on this ped's body from its item and pack (the high nibble of its byte 8, counting from 0, is the gender). It is absent for a piece the builder has no version of for that body. It is the key
----the game's asset requests and its equip command for one piece take; the equip command also wants the piece's asset requested first. nil and a reason as for `vh.ped_worn` (newer than 0.28.1).
+---the game's asset requests and its equip command for one piece take; the equip command also wants the piece's asset requested first. nil and a reason as for `vh.ped_worn` (since 0.29.2).
 ---@param ped integer
 ---@return table[]? pieces
 ---@return string? why
 function vh.ped_worn_keys(ped) end
+---Puts a piece on a ped by its key (from `vh.ped_worn_keys`, a 12-byte string), as the game's own equip does: it asks the game to load the
+---piece, waits up to 6 s, then equips it. true when the ped wears the piece afterwards (also when it already did), false for a key that isn't
+---one, a piece the game doesn't load or put on, or no ped. nil and a reason without that in this ViceHook (since 0.29.2).
+---@param ped integer
+---@param key string
+---@return boolean? worn
+---@return string? why
+function vh.ped_worn_equip(ped, key) end
 ---Takes one piece off a ped by its item (a hash or a name). true when it is gone, false when the ped doesn't wear it or the game kept it.
 ---@param ped integer
 ---@param item integer|string
@@ -319,7 +384,7 @@ function vh.ped_worn_remove(ped, item) end
 ---@return string? why
 function vh.ped_worn_remove_categories(ped, categories) end
 ---A ped's body controls: a list of {id = hash, value = number}, the id being the joaat of the control's name. nil and a reason when
----ViceHook can't tell for this ped or build, or doesn't have it (newer than 0.28.0).
+---ViceHook can't tell for this ped or build, or doesn't have it (since 0.28.1).
 ---@param ped integer
 ---@return table[]? controls
 ---@return string? why
@@ -565,7 +630,7 @@ function vh.bone_rotation_clear(ped, bone) end
 ---Moves and scales a bone on top of its animation, every frame, until cleared: `(tx, ty, tz)` metres are added to its place in its parent's
 ---frame and its scale is multiplied by `(sx, sy, sz)`; the bones under it follow. An offset is at most 1 m each way and a scale 0.1 to 4:
 ---false for more, for a bone the ped hasn't, or for 64 bones changed already. A bone is its tag or its name ("SKEL_HEAD"). A bone's turn
----(`vh.bone_rotation`) and its transform are separate. nil and a reason without that in this ViceHook (newer than 0.28.0).
+---(`vh.bone_rotation`) and its transform are separate. nil and a reason without that in this ViceHook (since 0.28.1).
 ---@param bone string|integer
 ---@return boolean?, string?
 function vh.bone_transform(ped, bone, tx, ty, tz, sx, sy, sz) end
@@ -575,7 +640,7 @@ function vh.bone_transform(ped, bone, tx, ty, tz, sx, sy, sz) end
 function vh.bone_transform_clear(ped, bone) end
 ---The on-foot camera's view: 0 third person, 2 first person. nil and a reason when the game's camera isn't caught yet (the first call starts
 ---catching it: ask again in a few frames), when this game build isn't known or another mod has changed the game's camera call, or without
----that in this ViceHook (newer than 0.28.1).
+---that in this ViceHook (since 0.29.2).
 ---@return integer? view
 ---@return string? why
 function vh.camera_view_mode() end
@@ -585,6 +650,218 @@ function vh.camera_view_mode() end
 ---@return boolean? ok
 ---@return string? why
 function vh.camera_view_mode_set(mode) end
+---A weapon type's aim number by the weapon (its hash or name, as `vh.give_weapon` takes it) and the stat: `"accuracy_spread"`,
+---`"recoil_accuracy_max"`, `"recoil_error_time"` or `"recoil_recovery_rate"`. nil and a reason for no such weapon or stat or without that in
+---this ViceHook (since 0.29.2).
+---@param weapon integer|string
+---@param stat string
+---@return number? value
+---@return string? why
+function vh.weapon_stat(weapon, stat) end
+---Sets one of them, 0 to 100. THE NUMBER BELONGS TO THE WEAPON TYPE: the change is for everyone who holds that weapon, until `vh.weapon_stat_clear`
+---or the mod closes or reloads (the game's own value is kept from the first change). It takes effect on the next shot. true when it reads back.
+---@param weapon integer|string
+---@param stat string
+---@param value number
+---@return boolean? ok
+---@return string? why
+function vh.weapon_stat_set(weapon, stat, value) end
+---Gives back one of this mod's stats of a weapon, or with no stat all of its own of that weapon. false for one it never set.
+---@param weapon integer|string
+---@param stat? string
+---@return boolean
+function vh.weapon_stat_clear(weapon, stat) end
+---The weapons a ped has out on it, each with the ammo the game keeps for it: `weapon` (the hash, as `vh.give_weapon` takes it), `magazine_size`, `rounds` in the
+---magazine and `total` (the magazine and the spare rounds: the HUD shows rounds / total - rounds). Only a weapon the game has an object for is listed. nil and a
+---reason when it can't tell (not a ped, a game build ViceHook doesn't know) or in a ViceHook without it (since 0.29.2).
+---@param ped integer
+---@return {weapon: integer, magazine_size: integer, rounds: integer, total: integer}[]? list
+---@return string? why
+function vh.ped_ammo(ped) end
+---Sets one weapon's rounds in the magazine and total, 0 <= rounds <= total <= 100000 (anything else is an error). true when both read back, false for a weapon the ped
+---has no object of or a value that changed meanwhile.
+---@param ped integer
+---@param weapon integer|string
+---@param rounds integer
+---@param total integer
+---@return boolean? ok
+---@return string? why
+function vh.ped_ammo_set(ped, weapon, rounds, total) end
+---A short gas or brake input for a car, through the game's own driver input path: `pedal` is `"gas"` or `"brake"`, `value` 0 to 1, `ms` how long it lasts, 1 to 200 (default 55). It replaces what the
+---driver is doing with that pedal for that long, so to hold a pedal call it again each frame. true when the game took it, false for a vehicle with no control component. nil and a reason in a ViceHook
+---without it (since 0.29.2).
+---@param vehicle integer
+---@param pedal "gas"|"brake"
+---@param value number
+---@param ms? integer
+---@return boolean? ok
+---@return string? why
+function vh.vehicle_pedal(vehicle, pedal, value, ms) end
+---Gives the game an item it didn't have, as a copy of another item's info (since 0.29.2): `new_key` is a name (hashed with vh.joaat) or the hash of the new item's id, `clone_key` the id of an item
+---the game has. The game's own lookup finds the new key afterwards, `vh.give_item` does not give the player such an item: the game's give is a weapon give and turns it down, so give it through `vh.award_add` and `vh.item_award`. It only makes the item known: its model, its place in the wardrobe and its price are not
+---set. true when the game's lookup finds it, false for a key the game already has, an item to copy it doesn't have or a game build ViceHook can't read, nil and a reason in a ViceHook without it. The
+---mod's items are taken out when it closes or reloads.
+---@param new_key integer|string
+---@param clone_key integer|string
+---@return boolean? ok
+---@return string? why
+function vh.item_info_add(new_key, clone_key) end
+---Takes out an item this mod made with `vh.item_info_add`. false for any other key. nil and a reason in a ViceHook without it (since 0.29.2).
+---@param key integer|string
+---@return boolean? ok
+---@return string? why
+function vh.item_info_remove(key) end
+---Whether the game's own item lookup finds a key now: its own items and the ones `vh.item_info_add` made (since 0.29.2). nil and a reason in a ViceHook without it.
+---@param key integer|string
+---@return boolean? found
+---@return string? why
+function vh.item_info_has(key) end
+---A tab of the mod's own in the game's Settings screen, after the stock tabs, with LABEL (1 to 63 bytes) on it. It shows the next time the Settings screen opens. Its rows come from
+---vh.settings_row_add. At most 2 per mod, 4 from every plugin. Its id, or nil and a reason. The mod's tabs go when it unloads or reloads (since 0.29.2).
+---This is not vh.settings, which makes the mod's own page in ViceMenu.
+---@param label string
+---@return integer?, string?
+function vh.settings_tab_add(label) end
+---Takes one of the mod's Settings tabs out, with its rows: true when it did, false for an id that is not one of this mod's (since 0.29.2).
+---@param id integer
+---@return boolean
+function vh.settings_tab_remove(id) end
+---A row on one of the mod's Settings tabs, under a heading with the tab's label, with LABEL (1 to 63 bytes) on it. When the player picks it, FN(id) runs on the mod's next tick;
+---nothing else happens in the game. It shows the next time the tab is shown. At most 8 per mod, 16 from every plugin. Its id, or nil and a reason. The mod's rows go when it
+---unloads or reloads, and a tab's rows go with the tab (since 0.29.2).
+---@param tab integer
+---@param label string
+---@param fn? fun(id: integer)
+---@return integer?, string?
+function vh.settings_row_add(tab, label, fn) end
+---Takes one of the mod's Settings rows out: true when it did, false for an id that is not one of this mod's or already gone (since 0.29.2).
+---@param id integer
+---@return boolean
+function vh.settings_row_remove(id) end
+---Anim scenes (the game's .zas state machines: states, transitions on the scene's own variables, and the peds and props it plays). Makes one by its name or hash ("scripted@activities@gym@squat"),
+---at ORIGIN {x, y, z, heading} or at the file's own origin when nil. The mod holds it until vh.anim_scene.release or until it unloads or reloads; 4 per mod, 16 from every plugin.
+---Its id, or nil and a reason. Script thread (a mod's tick) only (since 0.30.0).
+---@param scene string|integer
+---@param origin? {x: number, y: number, z: number, heading: number?}
+---@return integer?, string?
+function vh.anim_scene.make(scene, origin) end
+---Releases one of the mod's scenes: true once, false for an id that isn't the mod's or is gone already (since 0.30.0).
+---@param id integer
+---@return boolean
+function vh.anim_scene.release(id) end
+---Puts ENTITY in the scene under ENTRY (a ped's entry is usually "ped"), before vh.anim_scene.start, as the game's scripts do. true when the scene took it.
+---We have not seen a bound ped play the scene: use vh.anim_scene.enter for a ped (since 0.30.0).
+---@param id integer
+---@param entry string|integer
+---@param entity any
+---@return boolean?, string?
+function vh.anim_scene.bind(id, entry, entity) end
+---Starts the scene (since 0.30.0).
+---@param id integer
+---@return boolean?, string?
+function vh.anim_scene.start(id) end
+---The way to play a ped in a scene: call vh.anim_scene.start, wait until vh.anim_scene.state says playing, then call this. It walks PED into the playing scene under ENTRY, usually "ped" (TASK_ENTER_ANIM_SCENE) (since 0.30.0).
+---@param id integer
+---@param ped any
+---@param entry string|integer
+---@return boolean?, string?
+function vh.anim_scene.enter(id, ped, entry) end
+---{loaded, started, playing, state = the current state's hash}, or nil and "no such scene" (since 0.30.0).
+---@param id integer
+---@return {loaded: boolean, started: boolean, playing: boolean, state: integer}?, string?
+function vh.anim_scene.state(id) end
+---The ids of the mod's scenes (since 0.30.0).
+---@return integer[]
+function vh.anim_scene.list() end
+---Whether ID is one of the mod's scenes and the game still has it (since 0.30.0).
+---@param id integer
+---@return boolean
+function vh.anim_scene.has(id) end
+---Sets a scene variable by name or hash. true when it was set, false for a scene not the mod's (since 0.30.0).
+---@param id integer
+---@param var string|integer
+---@param value boolean
+---@return boolean?, string?
+function vh.anim_scene.set_bool(id, var, value) end
+---@param id integer
+---@param var string|integer
+---@param value integer
+---@return boolean?, string?
+function vh.anim_scene.set_int(id, var, value) end
+---@param id integer
+---@param var string|integer
+---@param value number
+---@return boolean?, string?
+function vh.anim_scene.set_float(id, var, value) end
+---@param id integer
+---@param var string|integer
+---@param value string|integer
+---@return boolean?, string?
+function vh.anim_scene.set_hash(id, var, value) end
+---Reads a scene variable by name or hash (0 or false for one never set), or nil and "no such scene" (since 0.30.0).
+---@param id integer
+---@param var string|integer
+---@return boolean?, string?
+function vh.anim_scene.get_bool(id, var) end
+---@param id integer
+---@param var string|integer
+---@return integer?, string?
+function vh.anim_scene.get_int(id, var) end
+---@param id integer
+---@param var string|integer
+---@return number?, string?
+function vh.anim_scene.get_float(id, var) end
+---@param id integer
+---@param var string|integer
+---@return integer?, string?
+function vh.anim_scene.get_hash(id, var) end
+---Gives the game an award that puts an item in the player's wardrobe (Since 0.29.2): `new_key` is a name (hashed with vh.joaat) or the hash of the new award's id, `item` the id of an item the game's
+---item table has (one of its own or one `vh.item_info_add` made), `like` the id of a clothing piece some award of the game gives, of the kind `item` is. The new award is that piece's award with its list
+---reduced to `item`, placed in the wardrobe where `like` goes and given the flags it sets. Grant it with `vh.item_award(new_key)`. true when the game's own lookup finds it, false for a key the game
+---already has, an item or a like it doesn't have, or a game build ViceHook can't read, nil and a reason in a ViceHook without it. A made item does not survive a save and a load (the game drops an item it doesn't know), so grant it again each session. The mod's awards are taken
+---out when it closes or reloads.
+---@param new_key integer|string
+---@param item integer|string
+---@param like integer|string
+---@return boolean? ok
+---@return string? why
+function vh.award_add(new_key, item, like) end
+---Takes out an award this mod made with `vh.award_add`. false for any other key. nil and a reason in a ViceHook without it (Since 0.29.2).
+---@param key integer|string
+---@return boolean? ok
+---@return string? why
+function vh.award_remove(key) end
+---Whether the game's own award lookup finds a key now: its own awards and the ones `vh.award_add` made (Since 0.29.2). nil and a reason in a ViceHook without it.
+---@param key integer|string
+---@return boolean? found
+---@return string? why
+function vh.award_has(key) end
+---Gives the store a price for an item (Since 0.29.2): `item` is a name (hashed with vh.joaat) or the hash of an item the game knows (one of its own or one `vh.item_info_add` made), `like` the id of an item the game's
+---acquire-cost table has, such as a clothing piece: `item` gets `like`'s price record, so it costs what `like` costs. It only makes the price known: the store's list (`vh.shop_item_add`) and the fit check are
+---separate. true when the game's own lookup finds a price for `item`, false for an item the game already has a price for, a `like` it has none for or a game build ViceHook can't read, nil and a reason in a
+---ViceHook without it. The mod's prices are taken out when it closes or reloads.
+---@param item integer|string
+---@param like integer|string
+---@return boolean? ok
+---@return string? why
+function vh.item_price_add(item, like) end
+---Takes out a price this mod made with `vh.item_price_add`. false for any other item. nil and a reason in a ViceHook without it (Since 0.29.2).
+---@param item integer|string
+---@return boolean? ok
+---@return string? why
+function vh.item_price_remove(item) end
+---Whether the game's own price lookup finds an item now: its own prices and the ones `vh.item_price_add` made (Since 0.29.2). nil and a reason in a ViceHook without it.
+---@param item integer|string
+---@return boolean? found
+---@return string? why
+function vh.item_price_has(item) end
+---What a car's wheels are doing, one table per wheel in the game's order (the front ones first on a car): `radius` in metres, `rotation_speed` in radians a second (times the radius it
+---is the car's speed over the ground), `load` the force the car presses on the wheel with in newtons, `drive_share` how much of the engine's drive the wheel gets (0 for none) and
+---`driven`. Read only. nil and a reason when it can't tell (not a vehicle, a game build ViceHook doesn't know) or in a ViceHook without it (since 0.29.2).
+---@param vehicle integer
+---@return {radius: number, rotation_speed: number, load: number, drive_share: number, driven: boolean}[]? wheels
+---@return string? why
+function vh.vehicle_wheels(vehicle) end
 ---The 8 characters on a car's license plate, like "AH3  76Y" (the two blanks in the middle sit under the plate's logo and are kept).
 ---nil and "no plate yet" for a car made a moment ago, or "needs a newer ViceHook" without it in this ViceHook.
 ---@return string?, string?
@@ -637,6 +914,11 @@ function vh.ui_picture_restore(key) end
 ---@param item string|integer
 ---@return integer?
 function vh.item_count(ped, item) end
+---The keys of the items in the player's wardrobe (as vh.item_count takes them), in the game's order, items a mod granted included. #list is how many; read it once and index into it.
+---nil and a reason for a ped that isn't the player's, a wardrobe not readable yet, or a ViceHook without it (since 0.30.0).
+---@param ped any
+---@return integer[]?, string?
+function vh.wardrobe(ped) end
 ---@param award string|integer
 ---@return integer?
 function vh.item_award(award) end
@@ -804,6 +1086,7 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "AUDIO::ADD_PED_TO_CONVERSATION" # viEi
 ---| "AUDIO::AUDIO_IS_MUSIC_PLAYING" # b
 ---| "AUDIO::CANCEL_ALL_POLICE_REPORTS" # v
+---| "AUDIO::CANCEL_MUSIC_EVENT" # bi
 ---| "AUDIO::CLEAR_CONVERSATION_HISTORY" # v
 ---| "AUDIO::CREATE_NEW_SCRIPTED_CONVERSATION" # bi
 ---| "AUDIO::DEACTIVATE_AUDIO_SLOWMO_MODE" # vi
@@ -820,6 +1103,7 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "AUDIO::GET_RADIO_STATION_NAME" # ii
 ---| "AUDIO::IS_AMBIENT_SPEECH_DISABLED" # bE
 ---| "AUDIO::IS_AMBIENT_SPEECH_PLAYING" # bE
+---| "AUDIO::IS_ANY_POSITIONAL_SPEECH_PLAYING" # b
 ---| "AUDIO::IS_ANY_SPEECH_PLAYING" # bE
 ---| "AUDIO::IS_AUDIO_SCENE_ACTIVE" # bi
 ---| "AUDIO::IS_MISSION_NEWS_STORY_UNLOCKED" # bi
@@ -1622,6 +1906,7 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "GRAPHICS::SET_PARTICLE_FX_NON_LOOPED_COLOUR" # vfff
 ---| "GRAPHICS::SET_PARTICLE_FX_OVERRIDE" # vii
 ---| "GRAPHICS::SET_SCRIPT_GFX_DRAW_ORDER" # vi
+---| "GRAPHICS::SET_SEETHROUGH" # vb
 ---| "GRAPHICS::SET_SKIDMARK_RANGE_SCALE" # vf
 ---| "GRAPHICS::SET_TIMECYCLE_MODIFIER_STRENGTH" # vf
 ---| "GRAPHICS::SET_TRACKED_POINT_INFO" # viVf
@@ -2011,6 +2296,7 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY" # vVVibhEbfbEE
 ---| "MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY_NEW" # vVVibhEbfEbbbE
 ---| "MISC::SHOULD_USE_METRIC_MEASUREMENTS" # b
+---| "MISC::VI_SET_WEATHER_SEASON" # vii
 ---| "MISC::WATER_OVERRIDE_SET_STRENGTH" # vf
 ---| "MISC::_0x03EA8FCE23FA8479" # i
 ---| "MISC::_0x058300C864B3A9B4" # vifb
@@ -3199,13 +3485,17 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "PLAYER::SUPPRESS_CRIME_THIS_FRAME" # vEhiii
 ---| "PLAYER::UPDATE_PLAYER_TELEPORT" # bib
 ---| "PLAYER::VI_CHARGE_SPECIAL_ABILITY" # vEifbb
+---| "PLAYER::VI_CREATE_OUTFIT_COLLECTION" # i
 ---| "PLAYER::VI_FILL_PLAYER_SPECIAL_ABILITY_PART" # vEii
+---| "PLAYER::VI_GET_LEADS_RELATIONSHIP_LEVEL" # h
+---| "PLAYER::VI_GET_LEADS_RELATIONSHIP_VALUE" # f
 ---| "PLAYER::VI_GET_PLAYERS_LAST_VEHICLE_B" # E
 ---| "PLAYER::VI_GET_PLAYER_CHARACTER_HASH" # ii
 ---| "PLAYER::VI_GET_PLAYER_SPECIAL_ABILITY_AMOUNT" # fEi
 ---| "PLAYER::VI_GET_SECONDARY_PLAYER_PED" # E
 ---| "PLAYER::VI_RAISE_PLAYER_WANTED_LEVEL" # vEi
 ---| "PLAYER::VI_RESET_PLAYER_SPECIAL_ABILITY" # vEi
+---| "PLAYER::VI_SET_LEADS_RELATIONSHIP_VALUE" # vii
 ---| "PLAYER::_0x00F6E2618E1D85F7" # vi
 ---| "PLAYER::_0x0250A25D02FF11AC" # b
 ---| "PLAYER::_0x0272DACEE5EA99AD" # bia
@@ -3979,6 +4269,8 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "TASK::VEHICLE_WAYPOINT_PLAYBACK_PAUSE" # vE
 ---| "TASK::VEHICLE_WAYPOINT_PLAYBACK_RESUME" # vE
 ---| "TASK::VEHICLE_WAYPOINT_PLAYBACK_USE_DEFAULT_SPEED" # vE
+---| "TASK::VI_CLEAR_HUD_MESSAGE" # vii
+---| "TASK::VI_GET_HUD_MESSAGE_STATUS" # hii
 ---| "TASK::WAYPOINT_PLAYBACK_GET_IS_AIMING" # bE
 ---| "TASK::WAYPOINT_PLAYBACK_GET_IS_PAUSED" # bE
 ---| "TASK::WAYPOINT_PLAYBACK_OVERRIDE_SPEED" # vEfbfb
@@ -4259,6 +4551,11 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "VEHICLE::IS_ENTRY_POINT_FOR_SEAT_CLEAR" # bEEibb
 ---| "VEHICLE::IS_HELI_PART_BROKEN" # bEbbb
 ---| "VEHICLE::IS_THIS_MODEL_A_BOAT" # bh
+---| "VEHICLE::IS_THIS_MODEL_A_CAR" # ba
+---| "VEHICLE::IS_THIS_MODEL_A_HELI" # ba
+---| "VEHICLE::IS_THIS_MODEL_A_JETSKI" # ba
+---| "VEHICLE::IS_THIS_MODEL_A_PLANE" # ba
+---| "VEHICLE::IS_THIS_MODEL_A_QUADBIKE" # ba
 ---| "VEHICLE::IS_THIS_MODEL_A_TRAIN" # bh
 ---| "VEHICLE::IS_VEHICLE_ALARM_ACTIVATED" # bE
 ---| "VEHICLE::IS_VEHICLE_A_CONVERTIBLE" # bEb
@@ -4388,6 +4685,7 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "VEHICLE::SET_VEHICLE_PETROL_TANK_HEALTH" # vEf
 ---| "VEHICLE::SET_VEHICLE_PROVIDES_COVER" # vEbb
 ---| "VEHICLE::SET_VEHICLE_SHOOT_AT_TARGET" # vEEEbb
+---| "VEHICLE::SET_VEHICLE_SIREN" # vEb
 ---| "VEHICLE::SET_VEHICLE_STAYS_FROZEN_WHEN_CLEANED_UP" # vEb
 ---| "VEHICLE::SET_VEHICLE_STEER_BIAS" # vEf
 ---| "VEHICLE::SET_VEHICLE_STOP_INSTANTLY_WHEN_PLAYER_INACTIVE" # vEb
@@ -4649,6 +4947,7 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "VEHICLE::_IS_VEHICLE_DOOR_BROKEN" # bEi
 ---| "VEHICLE::_SET_ALL_VEHICLE_GENERATORS_DISABLED_FOR_VOLUME" # vibb
 ---| "VEHICLE::_SET_CARGO_COMPARTMENT_OPEN" # vEbbi
+---| "VEHICLE::_SET_LONGARM_CARRY_LIMIT" # bii
 ---| "VEHICLE::_SET_TRAIN_DESTRUCTION_ENABLED" # vEb
 ---| "VEHICLE::_SET_TRAIN_LEAVE_STATION" # vE
 ---| "VEHICLE::_SET_VEHICLE_MUD_LEVEL" # vEf
@@ -4723,6 +5022,7 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "WEAPON::SET_PED_CURRENT_WEAPON_VISIBLE" # vEbbb
 ---| "WEAPON::SET_PED_DROPS_INVENTORY_WEAPON" # vEhVb
 ---| "WEAPON::SET_PED_DROPS_WEAPONS_WHEN_DEAD" # vEib
+---| "WEAPON::SET_PED_INFINITE_AMMO" # vEbh
 ---| "WEAPON::SET_PED_INFINITE_AMMO_CLIP" # vEb
 ---| "WEAPON::VI_CREATE_WORLD_ITEM_ASYNC" # aaaaaaaaaaaaaaaaaaaai
 ---| "WEAPON::VI_GIVE_ITEM_TO_PED_ASYNC" # aEaaaaaaai
@@ -4780,6 +5080,21 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "WEAPON::_REMOVE_WEAPON_FROM_PED_BY_GUID" # iEah
 ---| "WEAPON::_SET_AMMO_TYPE_FOR_PED_WEAPON" # vEhh
 ---| "WEAPON::_SET_PED_WEAPON_ATTACH_POINT_VISIBILITY" # vEib
+---| "_UNNAMED::SET_NIGHTVISION" # vb
+---| "_UNNAMED::VI_ADD_VEHICLE_PART" # vEi
+---| "_UNNAMED::VI_APPLY_ITEM_TO_PED" # bEaib
+---| "_UNNAMED::VI_CHANGE_PLAYER_PED" # biEbbb
+---| "_UNNAMED::VI_COPY_PED_OUTFIT_TO_COLLECTION" # bEi
+---| "_UNNAMED::VI_DOES_SHOP_OFFER_ITEM" # biiiii
+---| "_UNNAMED::VI_GET_CHARACTER_ATTRIBUTE_BASE_RANK" # ihi
+---| "_UNNAMED::VI_GET_CHARACTER_ID_FROM_RECORD_HASH" # ii
+---| "_UNNAMED::VI_GET_DOOR_ID_FROM_NAME_HASH" # ai
+---| "_UNNAMED::VI_GRANT_AWARD_TO_INVENTORY" # iia
+---| "_UNNAMED::VI_IS_AWARD_GIVEN_TO_INVENTORY" # bii
+---| "_UNNAMED::VI_IS_OUTFIT_LOOK_LOADED" # bai
+---| "_UNNAMED::VI_REMOVE_VEHICLE_PART" # vEi
+---| "_UNNAMED::VI_SET_BLIP_LABEL" # vii
+---| "_UNNAMED::VI_START_FREE_ROAM_AUTOSAVE" # b
 ---| "_UNNAMED::_0x0027EED4D15D9B32" # v
 ---| "_UNNAMED::_0x002A59EEA87021CF" # vh
 ---| "_UNNAMED::_0x004F03956E95666E" # Ei
@@ -7611,3 +7926,5 @@ function vh.anim.playing(ped, dict, clip) end
 ---| "_UNNAMED::_0xFF8FFA4D56ABFA09" # vb
 ---| "_UNNAMED::_0xFF97598CE5A3A2CA" # vEi
 ---| "_UNNAMED::_0xFFA7F63EF8C094CD" # vb
+---| "_UNNAMED::_REMOVE_ALL_PED_WEAPONS_OF_CATEGORY" # vEia
+---| "_UNNAMED::_REMOVE_PED_WEAPONS_OF_TYPE" # vEia

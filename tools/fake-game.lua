@@ -429,6 +429,72 @@ local function api()
     return {open = fake.phone_open == true, focused_app = kind ~= "none" and focus or nil, focused_slot = slot, focused_kind = kind,
       generation = fake.phone_generation or 0}
   end
+  -- vh.wardrobe: fake.wardrobe = {key, ...} (the player's wardrobe; nil for an empty one)
+  function vh.wardrobe(ped)
+    local out = {}
+    for i, k in ipairs(fake.wardrobe or {}) do out[i] = type(k) == "string" and vh.joaat(k) or k end
+    return out
+  end
+  -- vh.anim_scene: the mod's anim scenes are kept in fake.anim_scenes = {[id] = {scene = hash, origin, bound = {[entry] = entity},
+  -- started, entered = {[entry] = ped}, state = hash, vars = {[kind .. ":" .. hash] = value}}}; a test moves a scene by setting .state
+  vh.anim_scene = {}
+  local scene_next = 1
+  local function scene_hash(v) return type(v) == "string" and vh.joaat(v) or v end
+  local function scene_of(id) return (fake.anim_scenes or {})[id] end
+  function vh.anim_scene.make(scene, origin)
+    fake.anim_scenes = fake.anim_scenes or {}
+    local n = 0
+    for _ in pairs(fake.anim_scenes) do n = n + 1 end
+    if n >= 4 then return nil, "a mod holds at most 4 anim scenes" end
+    local id = scene_next
+    scene_next = scene_next + 1
+    fake.anim_scenes[id] = {scene = scene_hash(scene), origin = origin, bound = {}, entered = {}, state = 0, vars = {}}
+    return id
+  end
+  function vh.anim_scene.release(id)
+    if not scene_of(id) then return false end
+    fake.anim_scenes[id] = nil
+    return true
+  end
+  function vh.anim_scene.bind(id, entry, entity) local s = scene_of(id) if s then s.bound[scene_hash(entry)] = entity end return s ~= nil end
+  function vh.anim_scene.start(id) local s = scene_of(id) if s then s.started = true end return s ~= nil end
+  function vh.anim_scene.enter(id, ped, entry) local s = scene_of(id) if s then s.entered[scene_hash(entry)] = ped end return s ~= nil end
+  function vh.anim_scene.state(id)
+    local s = scene_of(id)
+    if not s then return nil, "no such scene" end
+    return {loaded = true, started = s.started or false, playing = s.started or false, state = s.state}
+  end
+  function vh.anim_scene.list()
+    local out = {}
+    for id in pairs(fake.anim_scenes or {}) do out[#out + 1] = id end
+    table.sort(out)
+    return out
+  end
+  function vh.anim_scene.has(id) return scene_of(id) ~= nil end
+  local function scene_set(kind, id, var, value)
+    local s = scene_of(id)
+    if not s then return false end
+    s.vars[kind .. ":" .. scene_hash(var)] = value
+    return true
+  end
+  local function scene_get(kind, id, var, none)
+    local s = scene_of(id)
+    if not s then return nil, "no such scene" end
+    local v = s.vars[kind .. ":" .. scene_hash(var)]
+    if v == nil then return none end
+    return v
+  end
+  function vh.anim_scene.set_bool(id, var, v) return scene_set("bool", id, var, v and true or false) end
+  function vh.anim_scene.set_int(id, var, v)
+    if math.type(v) ~= "integer" then fail("vh.anim_scene.set_int: a whole number") end
+    return scene_set("int", id, var, v)
+  end
+  function vh.anim_scene.set_float(id, var, v) return scene_set("float", id, var, v + 0.0) end
+  function vh.anim_scene.set_hash(id, var, v) return scene_set("hash", id, var, scene_hash(v)) end
+  function vh.anim_scene.get_bool(id, var) return scene_get("bool", id, var, false) end
+  function vh.anim_scene.get_int(id, var) return scene_get("int", id, var, 0) end
+  function vh.anim_scene.get_float(id, var) return scene_get("float", id, var, 0.0) end
+  function vh.anim_scene.get_hash(id, var) return scene_get("hash", id, var, 0) end
   -- vh.pause: a mod's rows in the pause menu are kept in fake.pause_rows = {[id] = {label, text, fn, opened}}; fake.pause_pick(id) is the player
   -- choosing one (the host calls its function on its next tick, so here it calls it at once)
   vh.pause = {}
@@ -456,11 +522,19 @@ local function api()
     if not r then return nil, "no such row" end
     return {ready = true, in_list = true, focused = false, opened = r.opened, page_open = false}
   end
+  function vh.pause.row_pass(id, on)
+    local r = (fake.pause_rows or {})[id]
+    if not r then return nil, "no such row" end
+    r.pass = on and true or false
+    return true
+  end
+  -- fake.pause_pick returns true when the pick goes on to the game (row_pass was set), false when the row's page would open
   function fake.pause_pick(id)
     local r = (fake.pause_rows or {})[id]
     if not r then return end
     r.opened = r.opened + 1
     if r.fn then r.fn(id) end
+    return r.pass == true
   end
   -- vh.alert: the game's alert pages are kept in fake.alerts = {[id] = {heading, body, buttons, open, pressed}}; fake.alert_press(id, slot) is the
   -- player pressing a button (it closes the page and leaves the slot for vh.alert.poll). The limits are the game's: 1 to 4 buttons, a text up to
@@ -529,6 +603,62 @@ local function api()
     local a = (fake.alerts or {})[id]
     if not a or not a.open or slot < 1 or slot > #a.buttons then return end
     a.open, a.pressed = false, slot
+  end
+  -- fake.phone_threads = {{thread = hash, keys = {key, ...}}, ...}: the message store vh.phone.threads and vh.phone.messages read;
+  -- fake.phone_states = {[key] = flags}: each message's flags word, as the game keeps it (sdk/inc/main.h, phoneMessageState)
+  local function unreadOf(keys)
+    if not fake.phone_states then return nil end
+    local n = 0
+    for _, k in ipairs(keys) do if (fake.phone_states[k] or 0) & 0xFF000 == 0x1000 then n = n + 1 end end
+    return n
+  end
+  function vh.phone.threads()
+    local out = {}
+    for i, t in ipairs(fake.phone_threads or {}) do out[i] = {thread = t.thread, messages = #t.keys, newest = t.keys[#t.keys] or 0, unread = unreadOf(t.keys)} end
+    return out
+  end
+  function vh.phone.message_state(key)
+    if math.type(key) ~= "integer" then fail("vh.phone.message_state: a message's key") end
+    local f = (fake.phone_states or {})[key]
+    if not f then return nil, "no such message" end
+    local reply = f & 0xFF0
+    return {read = f & 0xFF000 == 0x2000, reply = reply == 0x20 and "waiting" or reply == 0x40 and "replied" or "none",
+            choice = f & 0xF ~= 0 and f & 0xF or nil, flags = f}
+  end
+  function vh.phone.messages(thread)
+    if math.type(thread) ~= "integer" then fail("vh.phone.messages: a thread's hash") end
+    for _, t in ipairs(fake.phone_threads or {}) do
+      if t.thread == thread then return table.move(t.keys, 1, #t.keys, 1, {}) end
+    end
+    return nil, "no such thread"
+  end
+  -- fake.phone_contacts = {{contact = hash, sims = {SIM, ...}}, ...}, fake.phone_sims = {{sim = id, lead = hash or nil, newest = thread,
+  -- threads = {thread, ...}}, ...}: what vh.phone.contacts, vh.phone.sims and vh.phone.sim_threads read
+  function vh.phone.contacts()
+    local out = {}
+    for i, c in ipairs(fake.phone_contacts or {}) do out[i] = {contact = c.contact, sim_count = #c.sims, sims = table.move(c.sims, 1, math.min(#c.sims, 4), 1, {})} end
+    return out
+  end
+  function vh.phone.sims()
+    local out = {}
+    for i, s in ipairs(fake.phone_sims or {}) do out[i] = {sim = s.sim, lead = s.lead, newest = s.newest or 0} end
+    return out
+  end
+  function vh.phone.sim_threads(sim)
+    if math.type(sim) ~= "integer" then fail("vh.phone.sim_threads: a SIM's id") end
+    for _, s in ipairs(fake.phone_sims or {}) do
+      if s.sim == sim then return table.move(s.threads or {}, 1, #(s.threads or {}), 1, {}) end
+    end
+    return nil, "no such SIM"
+  end
+  -- fake.phone_reminders = {{source = id, title = text, action = text or nil, kind = "text"|"social"|"news"|nil}, ...}: the
+  -- home screen's reminders card as vh.phone.reminders gives it
+  function vh.phone.reminders()
+    local out = {}
+    for i, r in ipairs(fake.phone_reminders or {}) do
+      out[i] = {source = r.source, title = r.title, action = r.action, kind = r.kind, title_key = r.title_key or 0, action_key = r.action_key}
+    end
+    return out
   end
   -- fake.phone_badges = {[id] = true} marks the tiles that carry the red dot; fake.phone_wallpaper is the {dictionary, texture} that holds it
   function vh.phone.home_status()
@@ -987,6 +1117,16 @@ local function api()
     fake.weapons[#fake.weapons + 1] = {ped = ped, key = type(key) == "string" and vh.joaat(key) or key}
     return ped ~= nil
   end
+  -- fake.wheel[hash] = true for each item vh.wheel_item_add put in the stand-in's weapon wheel
+  fake.wheel = fake.wheel or {}
+  local function wheel_key(item) return type(item) == "string" and vh.joaat(item) or item end
+  function vh.wheel_item_add(item) fake.wheel[wheel_key(item)] = true return true end
+  function vh.wheel_item_remove(item)
+    local had = fake.wheel[wheel_key(item)] ~= nil
+    fake.wheel[wheel_key(item)] = nil
+    return had
+  end
+  function vh.wheel_item_has(item) return fake.wheel[wheel_key(item)] == true end
   -- fake.worn[ped] = {{item = hash, category = hash}, ...}: what the stand-in ped wears (none: a ped with no look)
   fake.worn = fake.worn or {}
   function vh.ped_worn(ped)
@@ -1003,6 +1143,18 @@ local function api()
     if not list then return nil, "can't tell: not a ped, a ped with no look, or a game build ViceHook doesn't know" end
     for i, p in ipairs(list) do out[i] = {item = p.item, category = p.category, key = (fake.worn_keys[ped] or {})[p.item]} end
     return out
+  end
+  function vh.ped_worn_equip(ped, key)
+    if type(key) ~= "string" or #key ~= 12 then fail("vh.ped_worn_equip: a piece key is 12 bytes") end
+    local list = fake.worn[ped]
+    if not list then return false end
+    local item = string.unpack("<I4", key)
+    for _, p in ipairs(list) do if p.item == item then return true end end
+    if key:byte(12) ~= 0xFF then return false end
+    list[#list + 1] = {item = item, category = (fake.worn_category or {})[item] or 0}
+    fake.worn_keys[ped] = fake.worn_keys[ped] or {}
+    fake.worn_keys[ped][item] = key
+    return true
   end
   function vh.ped_worn_remove(ped, item)
     item = type(item) == "string" and vh.joaat(item) or item
@@ -1261,6 +1413,179 @@ local function api()
   function vh.camera_view_mode()
     if fake.camera_view.refuse then return nil, "refused: " .. fake.camera_view.refuse end
     return fake.camera_view.mode
+  end
+  -- fake.weapon_stats[weapon][stat] = number: the stand-in's aim numbers (nil: a weapon the stand-in doesn't know); the mod's changes are kept in
+  -- fake.weapon_stat_orig so a clear gives them back
+  fake.weapon_stats = fake.weapon_stats or {}
+  fake.weapon_stat_orig = fake.weapon_stat_orig or {}
+  local statNames = {accuracy_spread = true, recoil_accuracy_max = true, recoil_error_time = true, recoil_recovery_rate = true}
+  local function weaponKey(w) return type(w) == "string" and vh.joaat(w) or w end
+  function vh.weapon_stat(weapon, stat)
+    local w = fake.weapon_stats[weaponKey(weapon)]
+    if not w or not statNames[stat] then return nil, "no such weapon or stat" end
+    return w[stat]
+  end
+  function vh.weapon_stat_set(weapon, stat, value)
+    if type(value) ~= "number" or value ~= value or value < 0 or value > 100 then fail("vh.weapon_stat_set: a number from 0 to 100") end
+    local key = weaponKey(weapon)
+    local w = fake.weapon_stats[key]
+    if not w or not statNames[stat] then return false end
+    fake.weapon_stat_orig[key] = fake.weapon_stat_orig[key] or {}
+    if fake.weapon_stat_orig[key][stat] == nil then fake.weapon_stat_orig[key][stat] = w[stat] end
+    w[stat] = value
+    return true
+  end
+  function vh.weapon_stat_clear(weapon, stat)
+    local key = weaponKey(weapon)
+    local orig = fake.weapon_stat_orig[key]
+    if not orig then return false end
+    local any = false
+    for name, was in pairs(orig) do
+      if stat == nil or stat == name then fake.weapon_stats[key][name] = was; orig[name] = nil; any = true end
+    end
+    return any
+  end
+  -- fake.ammo[ped] = {{weapon = hash, magazine_size = n, rounds = n, total = n}, ...}: the stand-in ped's weapon objects (nil: not a ped the stand-in knows)
+  fake.ammo = fake.ammo or {}
+  function vh.ped_ammo(ped)
+    local list = fake.ammo[ped]
+    if not list then return nil, "can't tell: not a ped, or a game build ViceHook doesn't know" end
+    local out = {}
+    for i, a in ipairs(list) do out[i] = {weapon = a.weapon, magazine_size = a.magazine_size, rounds = a.rounds, total = a.total} end
+    return out
+  end
+  function vh.ped_ammo_set(ped, weapon, rounds, total)
+    if math.type(rounds) ~= "integer" or math.type(total) ~= "integer" or rounds < 0 or rounds > total or total > 100000 then fail("vh.ped_ammo_set: 0 <= rounds <= total <= 100000") end
+    weapon = type(weapon) == "string" and vh.joaat(weapon) or weapon
+    for _, a in ipairs(fake.ammo[ped] or {}) do
+      if a.weapon == weapon then
+        if rounds > a.magazine_size and rounds > a.rounds then return false end
+        a.rounds, a.total = rounds, total
+        return true
+      end
+    end
+    return false
+  end
+  -- fake.wheels[vehicle] = {{radius = m, rotation_speed = rad/s, load = N, drive_share = n, driven = bool}, ...}: the stand-in car's wheels (nil: not a vehicle the stand-in knows)
+  fake.wheels = fake.wheels or {}
+  function vh.vehicle_wheels(vehicle)
+    local list = fake.wheels[vehicle]
+    if not list then return nil, "can't tell: not a vehicle, or a game build ViceHook doesn't know" end
+    local out = {}
+    for i, w in ipairs(list) do out[i] = {radius = w.radius, rotation_speed = w.rotation_speed, load = w.load, drive_share = w.drive_share, driven = w.driven and true or false} end
+    return out
+  end
+  -- fake.pedals records each vh.vehicle_pedal call: {vehicle, pedal, value, ms}; a vehicle the stand-in doesn't know (not in fake.vehicles) says false
+  fake.pedals = fake.pedals or {}
+  function vh.vehicle_pedal(vehicle, pedal, value, ms)
+    if pedal ~= "gas" and pedal ~= "brake" then fail('vh.vehicle_pedal: "gas" or "brake"') end
+    if type(value) ~= "number" or value < 0 or value > 1 then fail("vh.vehicle_pedal: a number from 0 to 1") end
+    ms = ms or 55
+    if math.type(ms) ~= "integer" or ms < 1 or ms > 200 then fail("vh.vehicle_pedal: 1 to 200 milliseconds") end
+    if not (fake.vehicles and fake.vehicles[vehicle]) then return false end
+    fake.pedals[#fake.pedals + 1] = {vehicle = vehicle, pedal = pedal, value = value, ms = ms}
+    return true
+  end
+  -- fake.item_infos: the keys vh.item_info_add made (key = the key it was copied from); fake.items_known holds the items the game has (a name or hash set to true): the stand-in knows none unless a test fills it
+  fake.item_infos = fake.item_infos or {}
+  fake.items_known = fake.items_known or {}
+  local function item_key(k) if type(k) == "string" then return vh.joaat(k) end return k end
+  function vh.item_info_add(new_key, clone_key)
+    new_key, clone_key = item_key(new_key), item_key(clone_key)
+    if fake.items_known[new_key] or fake.item_infos[new_key] or not (fake.items_known[clone_key] or fake.item_infos[clone_key]) then return false end
+    fake.item_infos[new_key] = clone_key
+    return true
+  end
+  function vh.item_info_remove(key)
+    key = item_key(key)
+    if not fake.item_infos[key] then return false end
+    fake.item_infos[key] = nil
+    return true
+  end
+  function vh.item_info_has(key)
+    key = item_key(key)
+    return (fake.items_known[key] or fake.item_infos[key]) and true or false
+  end
+  -- vh.settings_tab_add: the mod's tabs in the game's Settings screen are kept in fake.settings_tabs = {[id] = label}
+  local settings_tab_next = 1
+  function vh.settings_tab_add(label)
+    fake.settings_tabs = fake.settings_tabs or {}
+    if type(label) ~= "string" or #label < 1 or #label > 63 then return nil, "the label is 1 to 63 bytes" end
+    local n = 0
+    for _ in pairs(fake.settings_tabs) do n = n + 1 end
+    if n >= 2 then return nil, "a mod has at most 2 Settings tabs" end
+    local id = settings_tab_next
+    settings_tab_next = settings_tab_next + 1
+    fake.settings_tabs[id] = label
+    return id
+  end
+  function vh.settings_tab_remove(id)
+    local tabs = fake.settings_tabs or {}
+    if not tabs[id] then return false end
+    tabs[id] = nil
+    for rid, row in pairs(fake.settings_rows or {}) do
+      if row.tab == id then fake.settings_rows[rid] = nil end
+    end
+    return true
+  end
+  -- vh.settings_row_add: rows on the mod's tabs are kept in fake.settings_rows = {[id] = {tab, label, fn}}; a test picks one with its fn
+  local settings_row_next = 1
+  function vh.settings_row_add(tab, label, fn)
+    fake.settings_rows = fake.settings_rows or {}
+    if type(label) ~= "string" or #label < 1 or #label > 63 then return nil, "the label is 1 to 63 bytes" end
+    if not (fake.settings_tabs or {})[tab] then return nil, "no such tab" end
+    local n = 0
+    for _ in pairs(fake.settings_rows) do n = n + 1 end
+    if n >= 8 then return nil, "a mod has at most 8 Settings rows" end
+    local id = settings_row_next
+    settings_row_next = settings_row_next + 1
+    fake.settings_rows[id] = {tab = tab, label = label, fn = fn}
+    return id
+  end
+  function vh.settings_row_remove(id)
+    local rows = fake.settings_rows or {}
+    if not rows[id] then return false end
+    rows[id] = nil
+    return true
+  end
+  -- fake.awards: the keys vh.award_add made (key = {item, like}); fake.awards_known holds the awards the game has and fake.award_likes the clothing items some award of the game gives (a name or hash set to true): the stand-in knows none unless a test fills them
+  fake.awards = fake.awards or {}
+  fake.awards_known = fake.awards_known or {}
+  fake.award_likes = fake.award_likes or {}
+  function vh.award_add(new_key, item, like)
+    new_key, item, like = item_key(new_key), item_key(item), item_key(like)
+    if fake.awards_known[new_key] or fake.awards[new_key] or not (fake.items_known[item] or fake.item_infos[item]) or not fake.award_likes[like] then return false end
+    fake.awards[new_key] = {item = item, like = like}
+    return true
+  end
+  function vh.award_remove(key)
+    key = item_key(key)
+    if not fake.awards[key] then return false end
+    fake.awards[key] = nil
+    return true
+  end
+  function vh.award_has(key)
+    key = item_key(key)
+    return (fake.awards_known[key] or fake.awards[key]) and true or false
+  end
+  -- fake.prices: the item keys vh.item_price_add made (key = the item it was copied from); fake.prices_known holds the items the game has a price for (a name or hash set to true): the stand-in knows none unless a test fills it
+  fake.prices = fake.prices or {}
+  fake.prices_known = fake.prices_known or {}
+  function vh.item_price_add(item, like)
+    item, like = item_key(item), item_key(like)
+    if fake.prices_known[item] or fake.prices[item] or not (fake.prices_known[like] or fake.prices[like]) then return false end
+    fake.prices[item] = like
+    return true
+  end
+  function vh.item_price_remove(item)
+    item = item_key(item)
+    if not fake.prices[item] then return false end
+    fake.prices[item] = nil
+    return true
+  end
+  function vh.item_price_has(item)
+    item = item_key(item)
+    return (fake.prices_known[item] or fake.prices[item]) and true or false
   end
   function vh.camera_view_mode_set(mode)
     if mode ~= -1 and mode ~= 0 and mode ~= 2 then fail("vh.camera_view_mode_set: 0, 2 or -1") end
@@ -1742,7 +2067,11 @@ function fake.restart(noLoad)
   fake.thumbs, fake.next_thumb = {}, nil
   fake.phone_open, fake.phone_layer, fake.phone_home, fake.phone_focus = nil, nil, nil, nil
   fake.phone_badges, fake.phone_wallpaper, fake.phone_mod_apps, fake.phone_generation = nil, nil, nil, nil
+  fake.phone_threads, fake.phone_states, fake.phone_contacts, fake.phone_sims = nil, nil, nil, nil
+  fake.phone_reminders = nil
   fake.pause_rows = nil
+  fake.anim_scenes = nil
+  fake.wardrobe = nil
   fake.dictionaries, fake.map_swaps, fake.ui_swaps = {}, {}, {}
   fake.items, fake.awards, fake.awarded = {}, {}, {}
   fake.key_claims, fake.next_claim = {}, 1
