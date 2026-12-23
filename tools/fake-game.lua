@@ -8,6 +8,7 @@
 --   fake.load("mod")                    run mod/main.lua (and mod/manifest.ini) like ViceHook does
 --   fake.select("My mod", "Say hello")  use a menu item (action, toggle, choice: next option, link: opens it)
 --   fake.press("F12")                    a hotkey;  fake.frame(n): n frames;  fake.answer("text"): reply to vh.ask_text
+--                                       (fake.answer() with no text: the player backs out)
 --   fake.notes, fake.logs, fake.calls   what the mod showed, logged, and which natives it called
 --   fake.files[name]                    the mod's files;  fake.restart(): a new game session, files kept;
 --                                       fake.reload(): "Reload Lua mods" (the mod starts again, the world stays)
@@ -91,8 +92,18 @@ local builtin = {
   ["PED::GET_VEHICLE_PED_IS_USING"] = function(p) if p == fake.player then return fake.player_vehicle end end,
   ["PED::GET_VEHICLE_PED_IS_IN"] = function(p) if p == fake.player then return fake.player_vehicle end end,
   ["PED::IS_PED_IN_ANY_VEHICLE"] = function(p) return p == fake.player and fake.player_vehicle ~= nil end,
-  ["PED::SET_PED_INTO_VEHICLE"] = function(p, v) if p == fake.player then fake.player_vehicle = v end end,
+  ["PED::SET_PED_INTO_VEHICLE"] = function(p, v, seat)
+    if p == fake.player then fake.player_vehicle = v end
+    if v and seat == -1 then v.driver = p end  -- set driver to nil on a vehicle to test the driver getting out
+  end,
+  ["VEHICLE::GET_PED_IN_VEHICLE_SEAT"] = function(v, seat)
+    local p = v and not v.deleted and seat == -1 and v.driver
+    return p and not p.deleted and p or nil
+  end,
   ["ENTITY::DOES_ENTITY_EXIST"] = function(e) return e ~= nil and not e.deleted end,
+  ["ENTITY::IS_ENTITY_A_PED"] = function(e) return e ~= nil and e.kind == "ped" end,
+  ["ENTITY::IS_ENTITY_A_VEHICLE"] = function(e) return e ~= nil and e.kind == "vehicle" end,
+  ["ENTITY::IS_ENTITY_DEAD"] = function(e) return e ~= nil and e.dead == true end,  -- set dead on an entity to test it
   ["ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY"] = function(e) return e ~= nil and fake.collision end,
   ["ENTITY::GET_ENTITY_COORDS"] = function(e) return e and copy(e.pos) or {x = 0, y = 0, z = 0} end,
   ["ENTITY::GET_ENTITY_HEADING"] = function(e) return e and e.heading or 0 end,
@@ -122,6 +133,7 @@ local function checkArg(c, v, name, i)
   elseif c == "f" then if type(v) ~= "number" then fail(what .. ": a number") end
   elseif c == "b" then
     if type(v) ~= "boolean" and math.type(v) ~= "integer" then fail(what .. ": a boolean") end
+  elseif c == "a" and type(v) == "table" and type(v.bytes) == "string" then return  -- a vh.buffer for a pointer
   elseif math.type(v) ~= "integer" and not (c == "a" and type(v) == "boolean") then
     fail(what .. ": an integer, not " .. (math.type(v) or type(v)))
   end
@@ -215,7 +227,10 @@ local function api()
   function vh.ask_text(title, start, f)
     if type(title) ~= "string" then fail("ask_text needs a title") end
     fake.asked = {title = title, start = start or "", fn = fn(f)}
+    return true
   end
+  -- From the frame after the mod asks until the frame the name page closes in, that one too
+  function vh.asking() return fake.ask_open or fake.ask_was end
   function vh.hotkey(key, f)
     if not keyKnown(key) then fail('unknown key "' .. tostring(key) .. '" (names as in ViceMenu.ini: F7, NUMPAD5, K, ...)') end
     fake.keys[key:upper()] = fn(f, true)
@@ -252,6 +267,15 @@ local function api()
     end
   end
   vh.spawn_vehicle, vh.spawn_ped, vh.spawn_object = spawn("vehicle"), spawn("ped"), spawn("object")
+  function vh.delete_entity(e)
+    if e ~= nil and not isEntity(e) then fail("delete_entity takes an entity") end
+    if e == nil or e.deleted or e == fake.player or e == fake.player_vehicle then return false end
+    e.deleted = true
+    for i, other in ipairs(fake.entities) do
+      if other == e then table.remove(fake.entities, i) break end
+    end
+    return true
+  end
   function vh.model_key(e)
     if e ~= nil and not isEntity(e) then fail("model_key takes an entity") end
     return e and e.model or 0
@@ -495,6 +519,50 @@ local function api()
   function vh.anim_scene.get_int(id, var) return scene_get("int", id, var, 0) end
   function vh.anim_scene.get_float(id, var) return scene_get("float", id, var, 0.0) end
   function vh.anim_scene.get_hash(id, var) return scene_get("hash", id, var, 0) end
+  -- vh.radio: the mod's stations are kept in fake.radio_stations = {[station] = {id, name, folder, icon}}, and the car's station in
+  -- fake.radio_now. A test sets fake.radio_refuse = "a reason" to have add refuse, as it does for a folder without music.
+  -- The fake takes any station for one of the game's or another mod's. fake.radio_no_tune = true has tune answer false, as
+  -- it does for a station that isn't there, on foot, or in a car whose radio can't be tuned.
+  vh.radio = {}
+  local function radio_hash(v)
+    if type(v) == "string" then return vh.joaat(v) end
+    if math.type(v) ~= "integer" then fail("vh.radio: a station's number or id") end
+    return v
+  end
+  local function radio_mine(v) return (fake.radio_stations or {})[radio_hash(v)] end
+  function vh.radio.add(id, name, folder)
+    if type(id) ~= "string" or id == "" then fail("vh.radio.add: an id") end
+    if type(name) ~= "string" or name == "" then fail("vh.radio.add: a name") end
+    if folder ~= nil then checkName(folder) end
+    if fake.radio_refuse then return nil, fake.radio_refuse end
+    if radio_mine(id) then return nil, "the mod has a station with this id already" end
+    fake.radio_stations = fake.radio_stations or {}
+    fake.radio_stations[vh.joaat(id)] = {id = id, name = name, folder = folder}
+    return vh.joaat(id)
+  end
+  function vh.radio.remove(station)
+    if not radio_mine(station) then return false end
+    local s = radio_hash(station)
+    fake.radio_stations[s] = nil
+    if fake.radio_now == s then fake.radio_now = nil end
+    return true
+  end
+  function vh.radio.icon(station, key)
+    if key == 0 or type(key) ~= "string" and math.type(key) ~= "integer" then fail("vh.radio.icon: a picture's name or number") end
+    local s = radio_mine(station)
+    if s then s.icon = key end
+    return s ~= nil
+  end
+  function vh.radio.tune(station)
+    if station == "" then fail("vh.radio.tune: an id") end
+    local s = radio_hash(station)
+    fake.radio_now = nil
+    if s == 0 then return true end
+    if fake.radio_no_tune then return false end
+    fake.radio_now = s
+    return true
+  end
+  function vh.radio.now() return fake.radio_now end
   -- vh.pause: a mod's rows in the pause menu are kept in fake.pause_rows = {[id] = {label, text, fn, opened}}; fake.pause_pick(id) is the player
   -- choosing one (the host calls its function on its next tick, so here it calls it at once)
   vh.pause = {}
@@ -981,18 +1049,23 @@ local function api()
   end
   local function save()
     local json = vh.json.encode(store())
+    if #json > 4 << 20 then fail("vh.store: the store would be " .. #json .. " bytes, over 4 MB") end
     fake.files["store.json"] = json == "[]" and "{}" or json
   end
   vh.store = {}
   function vh.store.get(k, default)
     local v = store()[key(k)]
     if v == nil then return default end
+    if type(v) == "table" then return vh.json.decode(vh.json.encode(v)) end  -- a copy
     return v
   end
   function vh.store.set(k, v)
     key(k)
-    store()[k] = vh.json.decode(vh.json.encode(v))
-    save()
+    local t, new = store(), vh.json.decode(vh.json.encode(v))
+    local old = t[k]
+    t[k] = new
+    local saved, why = pcall(save)
+    if not saved then t[k] = old error(why, 0) end
   end
   function vh.store.delete(k) store()[key(k)] = nil save() end
   vh.exports = {}
@@ -1236,6 +1309,14 @@ local function api()
   end
   Buffer.i32, Buffer.u32, Buffer.i64, Buffer.f32, Buffer.u8 = getter("<i4", 4), getter("<I4", 4), getter("<i8", 8), getter("<f", 4), getter("B", 1)
   Buffer.set_i32, Buffer.set_u32, Buffer.set_i64, Buffer.set_f32, Buffer.set_u8 = setter("<i4", 4), setter("<I4", 4), setter("<i8", 8), setter("<f", 4), setter("B", 1)
+  local held = setmetatable({}, {__mode = "v"})  -- a handle here is the entity's id and 0
+  function Buffer.entity(b, off) span(b, off, 16) return held[(string.unpack("<i8", b.bytes, off + 1))] end
+  function Buffer.set_entity(b, off, e)
+    if e ~= nil and not isEntity(e) then fail("set_entity takes an entity or nil") end
+    span(b, off, 16)
+    if e then held[e.id] = e end
+    b.bytes = b.bytes:sub(1, off) .. string.pack("<i8i8", e and e.id or 0, 0) .. b.bytes:sub(off + 17)
+  end
   function Buffer.vector(b, off) span(b, off, 12) local x, y, z = string.unpack("<fff", b.bytes, off + 1) return {x = x, y = y, z = z} end
   function Buffer.string(b, off) span(b, off, 0) return (b.bytes:sub(off + 1):match("^[^%z]*")) end
   function Buffer.size(b) return #b.bytes end
@@ -1499,6 +1580,7 @@ local function api()
   function vh.item_info_remove(key)
     key = item_key(key)
     if not fake.item_infos[key] then return false end
+    for _, from in pairs(fake.item_infos) do if from == key then return false end end  -- another item was copied from it
     fake.item_infos[key] = nil
     return true
   end
@@ -1589,7 +1671,7 @@ local function api()
   end
   function vh.camera_view_mode_set(mode)
     if mode ~= -1 and mode ~= 0 and mode ~= 2 then fail("vh.camera_view_mode_set: 0, 2 or -1") end
-    if fake.camera_view.refuse then return false end
+    if fake.camera_view.refuse or (mode == -1 and not fake.camera_view.asked) then return false end  -- -1 gives back only what the mod asked for
     fake.camera_view.asked = mode ~= -1 and mode or nil
     fake.camera_view.mode = mode == -1 and 0 or mode
     return true
@@ -2003,6 +2085,8 @@ local function sandbox(vh)
     local dir = fake.dir or "."
     local text, chunk = readFile(dir .. "/" .. rel), "@" .. fake.mod.folder .. "/" .. rel
     if not text then text, chunk = readFile(dir .. "/../lib/" .. rel), "@lib/" .. rel end
+    -- the libraries built into ViceHook: tools/lib has a copy of each
+    if not text then text, chunk = readFile(here .. "lib/" .. rel), "@lib/" .. rel end
     if not text then error('require "' .. name .. '": no ' .. rel .. " in the mod's folder or in scripts\\lib", 2) end
     loaded[name] = true
     local r = assert(load(text, chunk, "t", env))(name)
@@ -2052,6 +2136,7 @@ function fake.restart(noLoad)
   fake.owners, fake.entity_tags = {}, {}
   fake.pad_state, fake.mouse_state = nil, {x = 0.5, y = 0.5}
   fake.timers, fake.waits, fake.threads, fake.nextTimer, fake.game_time = {}, {}, setmetatable({}, {__mode = "k"}), 0, 0
+  fake.frameTimer = 0  -- the last timer made before the frame before ended: only those run
   fake.eventSubs, fake.eventQueue, fake.emitted, fake.imports, fake.natives_by_id = {}, {}, {}, {}, {}
   fake.markers, fake.phone, fake.weapons, fake.memory, fake.game_base = {}, {}, {}, {}, 0x140000000
   fake.flow, fake.autosave, fake.saves_held = nil, false, nil
@@ -2071,6 +2156,7 @@ function fake.restart(noLoad)
   fake.phone_reminders = nil
   fake.pause_rows = nil
   fake.anim_scenes = nil
+  fake.radio_stations, fake.radio_now, fake.radio_refuse, fake.radio_no_tune = nil, nil, nil, nil
   fake.wardrobe = nil
   fake.dictionaries, fake.map_swaps, fake.ui_swaps = {}, {}, {}
   fake.items, fake.awards, fake.awarded = {}, {}, {}
@@ -2083,6 +2169,7 @@ function fake.restart(noLoad)
     places = {Main_Button_1 = {x = 100, y = 0, w = 40, h = 40, origin_x = 0, origin_y = 0, advance = 40}}}
   fake.flow_answer = function(line) return false, "flow: no story flow in the stand-in game (" .. line .. ")" end
   fake.pages, fake.keys, fake.frameFns, fake.backs, fake.opened, fake.asked = {}, {}, {}, 0, nil, nil
+  fake.ask_open, fake.ask_was = false, false
   fake.player = entity({kind = "ped", model = 1})
   fake.player_vehicle, fake.own = nil, nil
   fake.session = fake.session + 1
@@ -2096,9 +2183,12 @@ function fake.reload()
   fake.text_set, fake.timecycle_set, fake.bone_set = {}, {}, {}
   fake.phone_layer = nil  -- the mod's layers go, so its screen on the phone does
   fake.map_swaps, fake.ui_swaps = {}, {}
+  for i = #fake.owners, 1, -1 do if fake.owners[i].mine then table.remove(fake.owners, i) end end
   fake.unloadFns = {}
   fake.pages, fake.keys, fake.frameFns, fake.opened, fake.asked, fake.keyFns = {}, {}, {}, nil, nil, {}
+  fake.ask_open, fake.ask_was = false, false
   fake.timers, fake.waits, fake.eventSubs, fake.sounds = {}, {}, {}, {}
+  fake.frameTimer = fake.nextTimer
   fake.load(assert(fake.dir, "no mod loaded"))
 end
 
@@ -2173,6 +2263,7 @@ end
 function fake.event(name, json) fake.eventQueue[#fake.eventQueue + 1] = {name, json} end
 function fake.frame(n)
   for _ = 1, n or 1 do
+    fake.ask_was, fake.ask_open = fake.ask_open, fake.asked ~= nil
     local evs = fake.eventQueue
     fake.eventQueue = {}
     for _, e in ipairs(evs) do
@@ -2187,7 +2278,10 @@ function fake.frame(n)
     fake.now = fake.now + fake.frame_ms
     fake.draws, fake.blocked = {}, {}
     local due = {}
-    for _, t in ipairs(fake.timers) do if t.due <= fake.now then due[#due + 1] = t end end
+    for _, t in ipairs(fake.timers) do if t.due <= fake.now and t.id <= fake.frameTimer then due[#due + 1] = t end end
+    local ready, waits = {}, {}  -- before the timers start: a vh.wait(0) in one of them is for the next frame
+    for _, w in ipairs(fake.waits) do if w.due <= fake.now then ready[#ready + 1] = w else waits[#waits + 1] = w end end
+    fake.waits = waits
     for _, t in ipairs(due) do
       if t.every then t.due = math.max(t.due + t.every, fake.now + 1)
       else for i, x in ipairs(fake.timers) do if x == t then table.remove(fake.timers, i) break end end end
@@ -2195,9 +2289,6 @@ function fake.frame(n)
       fake.threads[co] = true
       resume(co)
     end
-    local ready, waits = {}, {}
-    for _, w in ipairs(fake.waits) do if w.due <= fake.now then ready[#ready + 1] = w else waits[#waits + 1] = w end end
-    fake.waits = waits
     for _, w in ipairs(ready) do resume(w.co) end
     local q = fake.keyQueue
     fake.keyQueue = {}
@@ -2206,12 +2297,13 @@ function fake.frame(n)
     end
     for _, f in ipairs(fake.frameFns) do f() end
     fake.pressed = {}
+    fake.frameTimer = fake.nextTimer  -- last, as in the game: a timer made after this one waits a frame, also one made at load
   end
 end
 function fake.answer(text)
   local a = assert(fake.asked, "the mod asked for no text")
-  fake.asked = nil
-  a.fn(text)
+  fake.asked, fake.ask_open = nil, true
+  if text ~= nil then a.fn(text) end
 end
 function fake.last_note() return fake.notes[#fake.notes] end
 function fake.noted(pattern)

@@ -6,12 +6,7 @@ test("the stand-in game covers every vh function", function()
   f:close()
   fake.files["main.lua"] = nil
   local vh
-  local dir = os.tmpname():gsub("[^/\\]+$", "") .. "vh-api-check"
-  os.execute((package.config:sub(1, 1) == "\\" and 'mkdir "' or 'mkdir -p "') .. dir .. '" 2>' .. (package.config:sub(1, 1) == "\\" and "nul" or "/dev/null"))
-  local main = assert(io.open(dir .. "/main.lua", "wb"))
-  main:write("")
-  main:close()
-  fake.load(dir)
+  fake.load(here .. "empty")
   vh = fake.mod_vh
   local missing = {}
   for name in stubs:gmatch("\nfunction vh%.([%w_%.]+)%(") do
@@ -156,6 +151,34 @@ test("wardrobe: the player's items as a list of keys", function()
   local w = vh.wardrobe()
   eq(#w, 2, "two items")
   eq(w[1], vh.joaat("shirt_a"), "by key")
+end)
+test("radio: a station is added once, tuned to, given an icon and removed", function()
+  fake.load("mod")
+  local vh = fake.mod_vh
+  local s = vh.radio.add("my_station", "My Station FM", "music")
+  eq(s, vh.joaat("my_station"), "its number")
+  eq(fake.radio_stations[s].folder, "music", "the folder")
+  eq(select(2, vh.radio.add("my_station", "Again", "music")), "the mod has a station with this id already", "once")
+  eq(vh.radio.icon("my_station", "radio_icon"), true, "an icon")
+  eq(vh.radio.now(), nil, "nothing plays")
+  eq(vh.radio.tune(s), true, "tuned")
+  eq(vh.radio.now(), s, "now")
+  eq(vh.radio.tune("radio_symphony_fm"), true, "a station of the game")
+  eq(vh.radio.now(), vh.joaat("radio_symphony_fm"), "and now")
+  fake.radio_no_tune = true
+  eq(vh.radio.tune(s), false, "on foot")
+  eq(vh.radio.now(), nil, "a tune that fails ends the one before it")
+  fake.radio_no_tune = nil
+  eq(pcall(vh.radio.tune, ""), false, "an empty id is an error")
+  eq(vh.radio.tune(s), true, "tuned again")
+  eq(vh.radio.remove(s), true, "removed")
+  eq(vh.radio.now(), nil, "and the car has its own back")
+  eq(vh.radio.remove(s), false, "only once")
+  eq(pcall(vh.radio.add, "x", "X", "../music"), false, "a folder outside the mod is an error")
+  fake.radio_refuse = "no music"
+  local no, why = vh.radio.add("x", "X", "music")
+  eq(no, nil, "refused")
+  eq(why, "no music", "and why")
 end)
 test("anim_scene: a scene keeps its variables of each kind; release takes it out", function()
   fake.load("mod")
@@ -346,6 +369,28 @@ test("wheel items: added by name or hash, read back, and removed once", function
   eq(vh.wheel_item_remove("weapon_egg_copy"), false, "not there to remove again")
   eq(vh.wheel_item_has("weapon_egg_copy"), false, "gone")
 end)
+test("the camera view: -1 gives back only a view the mod asked for", function()
+  fake.load("mod")
+  local vh = fake.mod_vh
+  fake.camera_view.mode, fake.camera_view.asked = 2, nil  -- another mod's view
+  eq(vh.camera_view_mode_set(-1), false, "nothing of the mod's to give back")
+  eq(vh.camera_view_mode(), 2, "the other mod's view stays")
+  eq(vh.camera_view_mode_set(2), true, "asked for")
+  eq(vh.camera_view_mode_set(-1), true, "given back")
+  eq(vh.camera_view_mode(), 0, "third person again")
+  eq(vh.camera_view_mode_set(-1), false, "nothing left to give back")
+end)
+test("items: one that another item was copied from stays until the copy is out", function()
+  fake.load("mod")
+  local vh = fake.mod_vh
+  fake.items_known[5] = true
+  eq(vh.item_info_add(101, 5), true, "added")
+  eq(vh.item_info_add(102, 101), true, "a copy of it")
+  eq(vh.item_info_remove(101), false, "still in use")
+  eq(vh.item_info_has(101), true, "so it stays")
+  eq(vh.item_info_remove(102), true, "the copy goes")
+  eq(vh.item_info_remove(101), true, "then the first")
+end)
 test("pictures: a dictionary, a sprite of the mod's own, swaps by name, and a restore gives back only the mod's own", function()
   fake.load("mod")
   local vh = fake.mod_vh
@@ -366,4 +411,52 @@ test("pictures: a dictionary, a sprite of the mod's own, swaps by name, and a re
   eq(vh.map_sprite_restore(), false, "none left")
   fails(function() vh.map_sprite_swap(1.5, "vh", "white") end, "a name or a whole number")
   fails(function() vh.map_sprite_swap(0, "vh", "white") end, "every sprite")
+end)
+
+test("vh.after(0) made at load, vh.wait(0) in a timer and vh.after(0) in an event handler go on in the next frame", function()
+  fake.load("mod")
+  local vh = fake.mod_vh
+  local said = {}
+  vh.on_frame(function() said[#said + 1] = "frame" end)
+  vh.after(0, function() said[#said + 1] = "one" vh.wait(0) said[#said + 1] = "two" end)
+  fake.frame()
+  eq(table.concat(said, " "), "frame", "the first frame after the load runs no timer made in it, as in the game")
+  fake.frame()
+  eq(table.concat(said, " "), "frame one frame", "the second frame")
+  fake.frame()
+  eq(table.concat(said, " "), "frame one frame two frame", "the third frame")
+  fake.reload()
+  vh, said = fake.mod_vh, {}
+  vh.after(0, function() said[#said + 1] = "one" end)
+  fake.frame()
+  eq(#said, 0, "the first frame after a reload")
+  fake.frame()
+  eq(said[1], "one", "the second frame after a reload")
+  said = {"one", "two"}
+  vh.on("go", function() vh.after(0, function() said[#said + 1] = "three" end) end)
+  fake.event("go", "{}")
+  fake.frame()
+  eq(#said, 2, "the event's frame")
+  fake.frame()
+  eq(said[3], "three", "the frame after it")
+end)
+
+test("vh.store.set past 4 MB is an error, and the old value stays", function()
+  fake.load("mod")
+  local vh = fake.mod_vh
+  vh.store.set("a", "small")
+  fails(function() vh.store.set("a", ("x"):rep(4 << 20)) end, "over 4 MB")
+  eq(vh.store.get("a"), "small", "the old value")
+  vh.store.set("b", 1)
+  eq(vh.store.get("b"), 1, "the next set")
+  vh.store.set("t", {n = 1})
+  local t = vh.store.get("t")
+  t.n, t.more = 2, ("x"):rep(4 << 20)
+  fails(function() vh.store.set("t", t) end, "over 4 MB")
+  t.more = print
+  fails(function() vh.store.set("t", t) end, "")
+  eq(vh.store.get("t").n, 1, "a table changed in place")
+  t.more = nil
+  vh.store.set("t", t)
+  eq(vh.store.get("t").n, 2, "the set that works")
 end)
