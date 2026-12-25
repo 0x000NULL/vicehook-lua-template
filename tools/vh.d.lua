@@ -190,6 +190,15 @@ function vh.phone.show(layer) end
 ---Gives the game's own screen back. false when this mod's layer isn't the phone's screen.
 ---@return boolean
 function vh.phone.hide() end
+---The game's own small card for a text message, with SENDER and TEXT (1 to 255 bytes each). Nothing is stored in the game's messages.
+---picture: a UI picture's name or key64 (a contact's own is what PED::_0xDA5A36CE85898F68 returns for the character's hash). seconds: 8
+---when left out, up to 60. layer: a layer of the mod's own, which becomes the phone's screen when the player opens the phone while the
+---card is up; the event "phone_card" ({id}) says so. vh.hud.clear(id, "card") takes it down. nil and a reason when the game takes none.
+---@param sender string
+---@param text string
+---@param options? {picture?: string|integer, seconds?: number, layer?: integer}
+---@return integer?, string?
+function vh.phone.text(sender, text, options) end
 ---Whether the phone is open now. The first call starts the looking: false until the phone has been seen. false without it in this ViceHook.
 ---@return boolean
 function vh.phone.is_open() end
@@ -397,6 +406,9 @@ function vh.phone_app_add(id, icon) end
 function vh.phone_app_remove(id) end
 ---@return integer?
 function vh.phone_app_shown(id) end
+---Turns the red dot on this mod's own tile on or off, also while the phone is open. false for a tile this mod didn't add. Since 0.33.0.
+---@return boolean?, string?
+function vh.phone_app_badge(id, on) end
 ---@return {running: boolean, ticking: boolean, busy: boolean, active: integer}?
 function vh.flow_state() end
 ---@return integer[]?
@@ -610,7 +622,7 @@ function vh.hud.choices(choices, title) end
 ---The place in the list of the choice pressed this frame, or nil.
 ---@return integer?
 function vh.hud.chosen(id) end
----@param kind "hint"|"subtitle"|"tip"|"toast"|"prompt"|"choices"
+---@param kind "hint"|"subtitle"|"tip"|"toast"|"prompt"|"choices"|"card"
 function vh.hud.clear(id, kind) end
 
 
@@ -753,8 +765,9 @@ function vh.bone_transform_clear(ped, bone) end
 ---Changes many bones of one ped in one call: all of them change in the same frame. An entry names its `bone` and has a turn (`rot`, as
 ---`vh.bone_rotation`), a transform (`pos` and `scale`, as `vh.bone_transform`; one left out is 0 or 1) or both. `clear = true` gives back
 ---what this mod set on that bone. Each bone is in the list once, and the list has at most 1024. Returns how many were done and the bones
----that were refused, as the list names them: no such bone, a number that is not allowed, or 512 bones changed already. nil and a reason
----without that in this ViceHook. Since 0.32.0.
+---that were refused, as the list names them: no such bone, a number that is not allowed, or 512 bones changed already. A bone
+---the game has an index for can be refused too. Since 0.33.0, ViceHook.log says why for the first 16. nil and a reason without that in this
+---ViceHook. Since 0.32.0.
 ---@param ped userdata
 ---@param list {bone: string|integer, rot?: number[], pos?: number[], scale?: number[], clear?: boolean}[]
 ---@return integer? done, (string|integer)[]|string refused
