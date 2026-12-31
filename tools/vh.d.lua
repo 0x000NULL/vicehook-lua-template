@@ -402,6 +402,16 @@ function vh.marker_colour(id, colour) end
 function vh.marker_scale(id, scale) end
 ---@return {style: integer, sprite: integer, category: integer, scale: number}?
 function vh.marker_info(id) end
+---Draws a route to a place, an entity or a marker's id. nil when the game has no room for it or can't make it. A mod's new route takes the place of its old one.
+---@param target vh.Vector|vh.Entity|integer
+---@param colour? integer|"objective"|"red"|"waypoint"
+---@return integer?
+function vh.route_add(target, colour) end
+---nil for a route that is gone, or not this mod's.
+---@return {state: "working"|"ready"|"no_path", metres: number, shown: boolean}?
+function vh.route_info(id) end
+---@return boolean
+function vh.route_remove(id) end
 ---Puts a tile on the phone's home screen. false when it was not added, also with `[phone] tiles=0` in ViceHook.ini.
 ---@return boolean
 function vh.phone_app_add(id, icon) end
@@ -840,6 +850,13 @@ function vh.money(kind) end
 ---@return boolean? ok
 ---@return string? why
 function vh.money_add(kind, amount) end
+---The line a ped is saying now (since 0.39.0). While it talks: a table with `line` (the joaat of the line's context, like "GENERIC_HI"), `recording` (the hash of the one recording of it, the same
+---each time that recording plays), `voice` (the voice it belongs to: many voices can have the same recording's hash), `play` (another number each time a line starts), `position` (ms heard) and
+---`length` (ms; the ped goes silent about 0.2 s before it, so wait for nil). nil alone when it is silent. nil and a reason when ViceHook can't tell (not a ped, a game build it doesn't know) or in a ViceHook without it. The game keeps no text of a line.
+---@param ped vh.Entity
+---@return {line: integer, recording: integer, voice: integer, play: integer, position: integer, length: integer}? speech
+---@return string? why
+function vh.ped_speech(ped) end
 ---A short gas or brake input for a car, through the game's own driver input path: `pedal` is `"gas"` or `"brake"`, `value` 0 to 1, `ms` how long it lasts, 1 to 200 (default 55). It replaces what the
 ---driver is doing with that pedal for that long, so to hold a pedal call it again each frame. true when the game took it, false for a vehicle with no control component. nil and a reason in a ViceHook
 ---without it (since 0.29.2).

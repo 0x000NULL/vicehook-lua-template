@@ -49,6 +49,10 @@
 --   fake.imports["bank"] = {deposit = f}  what vh.import("bank") gives (the fake runs one mod); vh.exports: a table
 --   vh.keep / vh.kept                   values that last through fake.reload() (as through an edit in the game)
 --   fake.markers[id] = {pos =, entity =, style =, name =}   map markers;  fake.phone[id] = {icon =, shown = n}
+--   fake.route = {id =, pos =, entity =, marker =, colour =}   the route on the map (nil: none). Set its state ("working",
+--                                       "no_path"), metres or shown for vh.route_info: without them it is ready, as long
+--                                       as the straight line from the player, and shown
+--   fake.route_busy = true              the game uses the route's place itself: vh.route_add gives nil
 --   fake.flow = {running =, ticking =, busy =, active = {ids}}  (nil: unreadable);  fake.flow_answer(line) -> ok, text
 --   fake.saves_held (ms of the last vh.hold_saves), fake.autosave (true/false/nil), fake.weapons ({ped =, key =}),
 --   fake.memory[address] = "bytes", fake.game_base
@@ -1323,6 +1327,43 @@ local function api()
     local m = fake.markers[id]
     return m and {style = m.style, sprite = m.sprite or 0, category = 0, scale = m.scale or 1} or nil
   end
+  local ROUTE_COLOURS = {objective = 0x0490DEB3, red = 0x333FC632, waypoint = 0x2799C363}
+  local function routeNow(id)  -- a route ends with its marker or its entity, and a marker's with the marker's entity
+    local r = fake.route
+    local m = r and r.marker and fake.markers[r.marker]
+    local e = r and (r.entity or m and m.entity)
+    if r and (r.marker and not m or e and e.deleted) then fake.route, r = nil, nil end
+    return r and r.id == id and r or nil
+  end
+  function vh.route_add(target, c)
+    if c == nil then c = "objective" end
+    if math.type(c) ~= "integer" then
+      c = ROUTE_COLOURS[c] or fail('route colour "' .. tostring(c) .. '": objective, red, waypoint, or a colour hash')
+    end
+    local r = {colour = c}
+    if math.type(target) == "integer" then r.marker = target
+    elseif isEntity(target) then r.entity = target
+    elseif target ~= nil then checkVector(target, "route position") r.pos = copy(target) end
+    fake.route = nil
+    if fake.route_busy or target == nil or r.marker and not fake.markers[r.marker] then return nil end
+    fake.nextTimer = fake.nextTimer + 1
+    r.id, fake.route = fake.nextTimer, r
+    return r.id
+  end
+  function vh.route_info(id)
+    local r = routeNow(id)
+    if not r then return nil end
+    local m = r.marker and fake.markers[r.marker]
+    local e = r.entity or m and m.entity
+    local to, me, state = r.pos or e and e.pos or m and m.pos, fake.player.pos, r.state or "ready"
+    local line = to and math.sqrt((to.x - me.x) ^ 2 + (to.y - me.y) ^ 2 + (to.z - me.z) ^ 2) or 0
+    return {state = state, metres = state == "ready" and (r.metres or line) or 0.0, shown = r.shown ~= false}
+  end
+  function vh.route_remove(id)
+    local r = routeNow(id)
+    if r then fake.route = nil end
+    return r ~= nil
+  end
   function vh.phone_app_add(id, icon) fake.phone[id] = {icon = icon, shown = 0} return true end
   function vh.phone_app_remove(id) local p = fake.phone[id] fake.phone[id] = nil return p ~= nil end
   function vh.phone_app_shown(id) return fake.phone[id] and fake.phone[id].shown or nil end
@@ -1829,6 +1870,15 @@ local function api()
     if bad then return false, "refused, ViceHook.log says why" end
     fake.money[kind] = left
     return true
+  end
+
+  -- fake.speech[ped] = {line = hash, recording = hash, voice = hash, play = n, position = ms, length = ms}: what the stand-in ped says (false: it is silent; nil: not a ped the stand-in knows)
+  fake.speech = fake.speech or {}
+  function vh.ped_speech(ped)
+    local s = fake.speech[ped]
+    if s == nil then return nil, "can't tell: not a ped, a game build ViceHook doesn't know, or the call is off (ViceHook.log says why)" end
+    if not s then return nil end
+    return {line = s.line, recording = s.recording, voice = s.voice, play = s.play, position = s.position, length = s.length}
   end
   -- fake.wheels[vehicle] = {{radius = m, rotation_speed = rad/s, load = N, drive_share = n, driven = bool}, ...}: the stand-in car's wheels (nil: not a vehicle the stand-in knows)
   fake.wheels = fake.wheels or {}
@@ -2493,6 +2543,7 @@ function fake.restart(noLoad)
   fake.frameTimer = 0  -- the last timer made before the frame before ended: only those run
   fake.eventSubs, fake.eventQueue, fake.emitted, fake.imports, fake.natives_by_id = {}, {}, {}, {}, {}
   fake.markers, fake.phone, fake.weapons, fake.memory, fake.game_base = {}, {}, {}, {}, 0x140000000
+  fake.route, fake.route_busy = nil, nil
   fake.flow, fake.autosave, fake.saves_held = nil, false, nil
   fake.sounds, fake.camera = {}, {x = 0, y = 0, z = 0}
   fake.hud, fake.objective, fake.pressed_prompt = {}, "", nil
